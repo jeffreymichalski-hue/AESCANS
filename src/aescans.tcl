@@ -125,16 +125,28 @@ global DWELL_TIME_SEC
 set DWELL_TIME_SEC 2
 
 # Device Under Test types
+global DUT_TYPE_BOARD
+set DUT_TYPE_BOARD      "System Board"
 global DUT_TYPE_CABLE
-set DUT_TYPE_CABLE      "System EtherCAT Cable"
-global DUT_TYPE_COMPUTER
-set DUT_TYPE_COMPUTER   "Dev or RTC Computer"
-global DUT_TYPE_PCB_PHY
-set DUT_TYPE_PCB_PHY    "PCB ECAT Phy"
+set DUT_TYPE_CABLE      "System Cable"
+global DUT_TYPE_CUSTOM
+set DUT_TYPE_CUSTOM     "Custom Test"
 
 # Selected DUT type (set by aescans_dut_select_dialog)
 global aescans_dut_type
 set aescans_dut_type ""
+
+# DUT identity collected on the context-sensitive STEP 2 pages
+global aescans_part_number
+set aescans_part_number ""
+global aescans_serial_number
+set aescans_serial_number ""
+global aescans_cable_type
+set aescans_cable_type ""
+global aescans_cable_id
+set aescans_cable_id ""
+global aescans_cable_number
+set aescans_cable_number ""
 
 # Screen size dimension of the AESCANS entry (DUT select) dialog in (pixels)
 global AESCANS_ENTRY_DIALOG_GEOMETRY
@@ -778,16 +790,16 @@ puts_log "DEBUG: aescans_dut_select_dialog{...} procedure"
 #                   apptronik_logo.png, sifos_logo.png, apollo_a2.png, pva3002.png
 # Parmmeters : none
 # Returns : selected DUT type string via global aescans_dut_type
-#           (one of DUT_TYPE_CABLE | DUT_TYPE_COMPUTER | DUT_TYPE_PCB_PHY)
+#           (one of DUT_TYPE_BOARD | DUT_TYPE_CABLE | DUT_TYPE_CUSTOM)
 # -----------------------------------------------------------------------------------------------
 proc aescans_dut_select_dialog {} {
     global AESCANS_SCRIPT_REV
     global AESCANS_IMAGES_DIR
     global AESCANS_ENTRY_DIALOG_GEOMETRY
     global PVASCRIPTS_DIR
+    global DUT_TYPE_BOARD
     global DUT_TYPE_CABLE
-    global DUT_TYPE_COMPUTER
-    global DUT_TYPE_PCB_PHY
+    global DUT_TYPE_CUSTOM
     global aescans_dut_type
     global aescans_next
 
@@ -796,9 +808,9 @@ proc aescans_dut_select_dialog {} {
     wm title $w "Apptronik AESCANS - Apptronik EtherCAT Sifos Cable And Network Scan"
 
     # fonts
-    catch {font delete w.sfont0}; font create w.sfont0 -family Verdana -size 22 -weight bold
+    catch {font delete w.sfont0}; font create w.sfont0 -family Verdana -size 16 -weight bold
     catch {font delete w.sfont1}; font create w.sfont1 -family Verdana -size 14 -weight bold
-    catch {font delete w.sfont2}; font create w.sfont2 -family Verdana -size 12
+    catch {font delete w.sfont2}; font create w.sfont2 -family Verdana -size 15 -weight bold
     catch {font delete w.sfont3}; font create w.sfont3 -family Verdana -size 9
 
     # images
@@ -809,63 +821,66 @@ proc aescans_dut_select_dialog {} {
 
     frame $w.f0 -bg gray94
 
-    # ---- banner : Apptronik logo | title | Sifos logo ----
+    # ---- banner : title (left) | Apptronik logo (right) ----
     label $w.banner_apptronik -image w.simg0 -bg white
-    label $w.banner_title_1   -text "Apptronik EtherCAT Sifos Cable And Network Scan" -bg gray94 -font w.sfont0
+    label $w.banner_title_1   -text "EtherCAT Sifos Cable And Network Scan" -bg gray94 -font w.sfont0
     label $w.banner_title_2   -text "( A E S C A N S )"                 -bg gray94 -font w.sfont1
-    label $w.banner_sifos     -image w.simg1 -bg white
+    # Sifos logo lives above the PVA-3002 picture (see pictures section)
+    label $w.banner_sifos     -image w.simg1 -bg gray94
 
     label $w.spacer0 -text " " -bg gray94 -height 1 -font w.sfont3
 
     # ---- pictures : Apollo A2 | PVA-3002 ----
     label $w.pic_apollo  -image w.simg2 -bg gray94
-    label $w.pic_apollo_cap -text "Apollo A2" -bg gray94 -font w.sfont3
-    label $w.pic_pva     -image w.simg3 -bg gray94
-    label $w.pic_pva_cap -text "Sifos PVA-3002 PhyVerify" -bg gray94 -font w.sfont3
+    # PVA-3002 picture enlarged 2x (no caption)
+    catch {image delete w.simg3big}
+    image create photo w.simg3big
+    w.simg3big copy w.simg3 -zoom 2 2
+    label $w.pic_pva     -image w.simg3big -bg gray94
 
     label $w.spacer1 -text " " -bg gray94 -height 1 -font w.sfont3
 
     # ---- DUT type selection ----
-    label $w.dut_prompt -text "STEP 1. Select the Device Under Test (DUT)" -bg gray80 -height 2 -relief ridge -borderwidth 1 -font w.sfont1
+    label $w.dut_prompt -text "STEP 1. Select Network Phy Test Type" -bg gray80 -height 2 -relief ridge -borderwidth 1 -font w.sfont1
 
-    radiobutton $w.rb1 -text $DUT_TYPE_CABLE    -variable aescans_dut_type -value $DUT_TYPE_CABLE    -bg gray94 -anchor w -font w.sfont2
-    radiobutton $w.rb2 -text $DUT_TYPE_COMPUTER -variable aescans_dut_type -value $DUT_TYPE_COMPUTER -bg gray94 -anchor w -font w.sfont2
-    radiobutton $w.rb3 -text $DUT_TYPE_PCB_PHY  -variable aescans_dut_type -value $DUT_TYPE_PCB_PHY  -bg gray94 -anchor w -font w.sfont2
+    radiobutton $w.rb1 -text $DUT_TYPE_BOARD  -variable aescans_dut_type -value $DUT_TYPE_BOARD  -bg gray94 -font w.sfont2
+    radiobutton $w.rb2 -text $DUT_TYPE_CABLE  -variable aescans_dut_type -value $DUT_TYPE_CABLE  -bg gray94 -font w.sfont2
+    radiobutton $w.rb3 -text $DUT_TYPE_CUSTOM -variable aescans_dut_type -value $DUT_TYPE_CUSTOM -bg gray94 -font w.sfont2
 
     # default selection
-    set aescans_dut_type $DUT_TYPE_CABLE
+    set aescans_dut_type $DUT_TYPE_BOARD
 
     label $w.spacer2 -text " " -bg gray94 -height 1 -font w.sfont3
 
     # ---- footer : script rev + Next button at the bottom ----
     label  $w.rev -text "AESCANS Rev: $AESCANS_SCRIPT_REV" -bg gray94 -font w.sfont3
-    button $w.next -text "Next  >" -command {set aescans_next 1} -height 2 -width 14 -font w.sfont1
+    button $w.exit -text "Exit" -command {set aescans_next -1} -height 1 -width 7 -font w.sfont2
+    button $w.next -text "Next  >" -command {set aescans_next 1} -height 1 -width 9 -font w.sfont2
 
     # ---- layout ----
     grid $w.f0 -row 0 -column 0 -rowspan 12 -columnspan 4 -sticky news
 
-    grid $w.banner_apptronik -row 0 -column 0 -padx 12 -pady 10 -sticky w
-    grid $w.banner_title_1   -row 0 -column 1 -columnspan 2 -pady 4 -sticky s
-    grid $w.banner_sifos     -row 0 -column 3 -padx 12 -pady 10 -sticky e
-    grid $w.banner_title_2   -row 1 -column 1 -columnspan 2 -sticky n
+    grid $w.banner_apptronik -row 0 -column 0 -rowspan 2 -padx 12 -pady 10 -sticky w
+    grid $w.banner_title_1   -row 0 -column 1 -columnspan 3 -pady 4 -sticky s
+    grid $w.banner_title_2   -row 1 -column 1 -columnspan 3 -sticky n
 
     grid $w.spacer0 -row 2 -column 0 -columnspan 4 -sticky news
 
-    grid $w.pic_apollo     -row 3 -column 0 -columnspan 2 -padx 20
-    grid $w.pic_pva        -row 3 -column 2 -columnspan 2 -padx 20
-    grid $w.pic_apollo_cap -row 4 -column 0 -columnspan 2
-    grid $w.pic_pva_cap    -row 4 -column 2 -columnspan 2
+    grid $w.pic_apollo     -row 3 -column 0 -columnspan 2 -rowspan 2 -padx 20
+    grid $w.banner_sifos   -row 3 -column 2 -columnspan 2 -padx 20 -pady 2 -sticky n
+    grid $w.pic_pva        -row 4 -column 2 -columnspan 2 -padx 20 -sticky n
 
     grid $w.spacer1 -row 5 -column 0 -columnspan 4 -sticky news
 
     grid $w.dut_prompt -row 6 -column 0 -columnspan 4 -sticky news -padx 16
-    grid $w.rb1 -row 7 -column 0 -columnspan 4 -sticky w -padx 60
-    grid $w.rb2 -row 8 -column 0 -columnspan 4 -sticky w -padx 60
-    grid $w.rb3 -row 9 -column 0 -columnspan 4 -sticky w -padx 60
+    grid $w.rb1 -row 7 -column 0 -columnspan 4
+    grid $w.rb2 -row 8 -column 0 -columnspan 4
+    grid $w.rb3 -row 9 -column 0 -columnspan 4
 
     grid $w.spacer2 -row 10 -column 0 -columnspan 4 -sticky news
 
     grid $w.rev  -row 11 -column 0 -padx 12 -pady 12 -sticky sw
+    grid $w.exit -row 11 -column 1 -padx 4 -pady 12 -sticky w
     grid $w.next -row 11 -column 2 -columnspan 2 -pady 12
 
     grid columnconfigure $w 0 -weight 1
@@ -876,6 +891,7 @@ proc aescans_dut_select_dialog {} {
 
     focus -force $w.next
     bind $w <Return> "$w.next invoke"
+    wm protocol $w WM_DELETE_WINDOW {set aescans_next -1}
 
     # Dialog completion
     set aescans_next 0
@@ -894,7 +910,322 @@ proc aescans_dut_select_dialog {} {
 
     destroy $w
 
+    if {$aescans_next == -1} {
+        set aescans_dut_type ""
+        puts_log "INFO: AESCANS exited from the DUT select page"
+        return 0
+    }
+
     puts_log "INFO: AESCANS DUT type selected : $aescans_dut_type"
+    return 1
+}
+
+#----------------------------------------------------------------------------------------------
+puts_log "DEBUG: aescans_board_info_dialog{...} procedure"
+# -----------------------------------------------------------------------------------------------
+# Name : aescans_board_info_dialog
+# Description : STEP 2 page for System Board tests. Boards carry 2D barcodes with part number
+#               and serial number. The user either scans the barcode (populates both fields) or
+#               hand-types both fields. NEXT stays disabled until both fields are non-blank.
+#               Barcode parse: scanner acts as keyboard into the Scan field; on Enter the
+#               scanned string is split on the first separator (comma, semicolon, space or tab)
+#               into part number + serial number. ADJUST parse to the actual label format.
+# Returns : 1 = Next (aescans_part_number / aescans_serial_number set), 0 = Exit
+# -----------------------------------------------------------------------------------------------
+proc aescans_board_validate { w } {
+    global aescans_part_number aescans_serial_number
+    if {[string trim $aescans_part_number] ne "" && [string trim $aescans_serial_number] ne ""} {
+        $w.next configure -state normal
+    } else {
+        $w.next configure -state disabled
+    }
+}
+
+proc aescans_board_scan_parse { w } {
+    global aescans_board_scan aescans_part_number aescans_serial_number
+    set scan [string trim $aescans_board_scan]
+    if {$scan eq ""} { return }
+    # split on first separator: comma / semicolon / whitespace
+    if {[regexp {^([^,;\s]+)[,;\s]+(.+)$} $scan -> pn sn]} {
+        set aescans_part_number   [string trim $pn]
+        set aescans_serial_number [string trim $sn]
+    } else {
+        # single token - treat as serial number only
+        set aescans_serial_number $scan
+    }
+    aescans_board_validate $w
+}
+
+proc aescans_board_info_dialog {} {
+    global AESCANS_SCRIPT_REV
+    global aescans_next
+    global aescans_board_scan aescans_part_number aescans_serial_number
+
+    global AESCANS_IMAGES_DIR
+
+    set w [toplevel .[clock seconds]]
+    wm geometry $w "780x760+50+20"
+    wm title $w "AESCANS - System Board Test Info"
+
+    catch {font delete w.bfont1}; font create w.bfont1 -family Verdana -size 14 -weight bold
+    catch {font delete w.bfont2}; font create w.bfont2 -family Verdana -size 12
+    catch {font delete w.bfont3}; font create w.bfont3 -family Verdana -size 9
+
+    # images : boards photo (top), scanner + 2D barcode (scan row); missing files degrade to blanks
+    foreach {img fname sub} {w.bimg0 apollo_a2_boards.png 3 w.bimg1 scanner.png 2 w.bimg2 barcode_2d.png 2} {
+        catch {image delete $img}
+        catch {image delete ${img}_raw}
+        if {[catch {image create photo ${img}_raw -file "$AESCANS_IMAGES_DIR/$fname"}]} {
+            image create photo $img
+            puts_log "WARNING: board page image missing: $AESCANS_IMAGES_DIR/$fname"
+        } else {
+            image create photo $img
+            $img copy ${img}_raw -subsample $sub $sub
+            image delete ${img}_raw
+        }
+    }
+
+    frame $w.f0 -bg gray94
+
+    label $w.hdr -text "STEP 2. System Board Info" -bg gray80 -height 2 -relief ridge -borderwidth 1 -font w.bfont1
+
+    # boards photo at top of page
+    label $w.boards_pic -image w.bimg0 -bg gray94
+
+    # scan row : scanner + barcode pictures with the scan input beside them
+    label $w.scan_img -image w.bimg1 -bg gray94
+    label $w.bc_img   -image w.bimg2 -bg gray94
+    entry $w.scan_ent -textvar aescans_board_scan -bg lightyellow -relief sunken -borderwidth 2 -font w.bfont2 -width 28
+    label $w.scan_hint -text "Scan the 2D barcode (populates the fields below) - or type them by hand" -bg gray94 -font w.bfont3
+
+    label $w.pn_lbl -text "Part Number :"   -bg gray94 -anchor e -font w.bfont2
+    entry $w.pn_ent -textvar aescans_part_number -bg white -relief sunken -borderwidth 2 -font w.bfont2 -width 36
+    label $w.sn_lbl -text "Serial Number :" -bg gray94 -anchor e -font w.bfont2
+    entry $w.sn_ent -textvar aescans_serial_number -bg white -relief sunken -borderwidth 2 -font w.bfont2 -width 36
+
+    label  $w.rev -text "AESCANS Rev: $AESCANS_SCRIPT_REV" -bg gray94 -font w.bfont3
+    button $w.exit -text "Exit"    -command {set aescans_next -1} -height 1 -width 7 -font w.bfont2
+    button $w.back -text "< Back"  -command {set aescans_next 2}  -height 1 -width 8 -font w.bfont2
+    button $w.next -text "Next  >" -command {set aescans_next 1}  -height 1 -width 9 -font w.bfont2 -state disabled
+
+    grid $w.f0 -row 0 -column 0 -rowspan 10 -columnspan 3 -sticky news
+
+    grid $w.hdr        -row 0 -column 0 -columnspan 3 -sticky news -padx 12 -pady 8
+    grid $w.boards_pic -row 1 -column 0 -columnspan 3 -pady 4
+
+    grid $w.scan_img   -row 2 -column 0 -padx 8 -pady 6 -sticky e
+    grid $w.bc_img     -row 2 -column 1 -padx 4 -pady 6 -sticky w
+    grid $w.scan_ent   -row 2 -column 2 -sticky w -padx 4
+    grid $w.scan_hint  -row 3 -column 0 -columnspan 3
+
+    grid $w.pn_lbl    -row 4 -column 0 -sticky e -padx 8 -pady 8
+    grid $w.pn_ent    -row 4 -column 1 -columnspan 2 -sticky w -pady 8
+    grid $w.sn_lbl    -row 5 -column 0 -sticky e -padx 8 -pady 8
+    grid $w.sn_ent    -row 5 -column 1 -columnspan 2 -sticky w -pady 8
+
+    grid $w.back -row 8 -column 0 -pady 12
+    grid $w.exit -row 8 -column 1 -pady 12
+    grid $w.next -row 8 -column 2 -pady 12
+    grid $w.rev  -row 9 -column 0 -padx 12 -pady 2 -sticky sw
+
+    grid columnconfigure $w 0 -weight 1
+    grid columnconfigure $w 1 -weight 1
+    grid columnconfigure $w 2 -weight 1
+    grid rowconfigure $w 9 -weight 1
+
+    # scanner sends Enter after the code
+    bind $w.scan_ent <Return> [list aescans_board_scan_parse $w]
+    # manual typing enables Next once both fields have content
+    bind $w.pn_ent <KeyRelease> [list aescans_board_validate $w]
+    bind $w.sn_ent <KeyRelease> [list aescans_board_validate $w]
+    wm protocol $w WM_DELETE_WINDOW {set aescans_next -1}
+
+    set aescans_board_scan ""
+    focus -force $w.scan_ent
+    aescans_board_validate $w
+
+    set aescans_next 0
+    vwait aescans_next
+
+    font delete w.bfont1 ; font delete w.bfont2 ; font delete w.bfont3
+    catch {image delete w.bimg0} ; catch {image delete w.bimg1} ; catch {image delete w.bimg2}
+    destroy $w
+
+    if {$aescans_next == -1} { return 0 }
+    if {$aescans_next == 2}  { return 2 }
+    puts_log "INFO: AESCANS board PN=$aescans_part_number SN=$aescans_serial_number"
+    return 1
+}
+
+#----------------------------------------------------------------------------------------------
+puts_log "DEBUG: aescans_cable_select_dialog{...} procedure"
+# -----------------------------------------------------------------------------------------------
+# Name : aescans_cable_select_dialog
+# Description : STEP 2 page for System Cable tests. Cables carry no barcode, so an AESCANS
+#               cable ID is generated from the selected cable type + timestamp. The generated
+#               ID is displayed and stored in aescans_cable_id.
+# Returns : 1 = Next (aescans_cable_type / aescans_cable_id set), 0 = Exit
+# -----------------------------------------------------------------------------------------------
+# Cable catalog : {value  code  label}
+# value = stored in aescans_cable_type; code = used in generated test serial; label = radio text
+global AESCANS_CABLE_TYPES
+set AESCANS_CABLE_TYPES {
+    {"Main Robot PC Cable (DSub15 to RJ45)"      PC-DS15   "Main Robot PC Cable (DSub15 to RJ45)"}
+    {"Main Robot PC Cable (RJ45 to RJ45)"        PC-RJ45   "Main Robot PC Cable (RJ45 to RJ45)"}
+    {"Main Real Time Computer (DSub15 to RJ45)"  RTC-DS15  "Main Real Time Computer (DSub15 to RJ45)"}
+    {"DSubPwr Splitter Male Cable"               SPL-M     "DSubPwr Splitter Male Cable"}
+    {"DSubPwr Splitter Female Cable"             SPL-F     "DSubPwr Splitter Female Cable"}
+    {"Axon Network Cable"                        AXON      "Axon Network Cable"}
+    {"Sifos Cat 6e Cal Cable"                    CAL-CAT6E "Sifos Cat 6e Cal Cable"}
+}
+
+# EtherCAT harness catalog by cable number : {apn  code  label(with joint detail)}
+global AESCANS_CABLE_NUMBERS
+set AESCANS_CABLE_NUMBERS {
+    {810-000352 810-000352 "810-000352  RCM > Splitter Arm (ECAT trunk)"}
+    {810-000389 810-000389 "810-000389  Pelvis Splitter > Leg Splitter"}
+    {810-000353 810-000353 "810-000353  RCM > Pelvis Splitter (ECAT trunk)"}
+    {840-000044 840-000044 "840-000044  Axon MP 1135MM  Splitter Arm > arm chain"}
+    {840-000041 840-000041 "840-000041  Axon MP 410MM   Splitter > R_shoulder_ie"}
+    {840-000045 840-000045 "840-000045  Axon MP 150MM   arm chain hop"}
+    {840-000046 840-000046 "840-000046  Axon MP 305MM   PB250 elbow hop"}
+    {840-000051 840-000051 "840-000051  Axon MP 250MM   L_elbow_fe hop"}
+    {840-000047 840-000047 "840-000047  Axon MP 825.5MM shank PB250 L1>L2"}
+    {840-000054 840-000054 "840-000054  Axon MP 978MM   shank chain"}
+    {840-000050 840-000050 "840-000050  Axon HP 622MM   leg > PB1000 hip"}
+    {840-000052 840-000052 "840-000052  Axon HP 410MM   leg HP hop"}
+    {840-000053 840-000053 "840-000053  Axon MP 591MM   leg chain hop"}
+    {840-000055 840-000055 "840-000055  Axon HP 476MM   Leg Splitter > leg HP"}
+    {840-000057 840-000057 "840-000057  Axon HP 229MM   torso RB430 hop"}
+    {810-000358 810-000358 "810-000358  Wrist Ctrl > Axon LP (neck)"}
+    {810-000348 810-000348 "810-000348  Wrist Ctrl > Axon LP (arm/wrist)"}
+    {810-000349 810-000349 "810-000349  Splitter Arm > Wrist Controller"}
+    {810-000359 810-000359 "810-000359  RCM > Wrist Controller (head)"}
+    {840-000043 840-000043 "840-000043  Axon MP 480MM   Wrist Ctrl > Neck RB150"}
+    {810-000324 810-000324 "810-000324  PMU > shoulder AUX (Ecat/Estop/12V)"}
+    {810-000345 810-000345 "810-000345  PMU > RTC PC (J18 Ecat IN)"}
+    {810-000347 810-000347 "810-000347  Network switch > RCM internal"}
+    {810-000364 810-000364 "810-000364  Wrist Ctrl > Psyonic hand (pwr/data)"}
+    {810-000344 810-000344 "810-000344  RTC PC > network switch (Ethernet)"}
+}
+
+proc aescans_cable_gen_id {} {
+    global aescans_cable_type aescans_cable_id aescans_cable_number
+    global AESCANS_CABLE_TYPES AESCANS_CABLE_NUMBERS
+    set code UNKNOWN
+    foreach entry [concat $AESCANS_CABLE_TYPES $AESCANS_CABLE_NUMBERS] {
+        if {[lindex $entry 0] eq $aescans_cable_type} { set code [lindex $entry 1] ; break }
+    }
+    # selection from the cable-number list also populates the Cable Number field
+    foreach entry $AESCANS_CABLE_NUMBERS {
+        if {[lindex $entry 0] eq $aescans_cable_type} {
+            set aescans_cable_number $aescans_cable_type
+            break
+        }
+    }
+    set aescans_cable_id "CBL-${code}-[clock format [clock seconds] -format %Y%m%d-%H%M%S]"
+}
+
+proc aescans_cable_select_dialog {} {
+    global AESCANS_SCRIPT_REV
+    global aescans_next
+    global aescans_cable_type aescans_cable_id
+    global AESCANS_CABLE_TYPES AESCANS_CABLE_NUMBERS
+
+    set w [toplevel .[clock seconds]]
+    wm geometry $w "1060x900+30+10"
+    wm title $w "AESCANS - System Cable Test Info"
+
+    catch {font delete w.cfont1}; font create w.cfont1 -family Verdana -size 14 -weight bold
+    catch {font delete w.cfont2}; font create w.cfont2 -family Verdana -size 12
+    catch {font delete w.cfont2s}; font create w.cfont2s -family Verdana -size 10
+    catch {font delete w.cfont3}; font create w.cfont3 -family Verdana -size 9
+
+    frame $w.f0 -bg gray94
+    grid $w.f0 -row 0 -column 0 -rowspan 40 -columnspan 4 -sticky news
+
+    label $w.hdr -text "STEP 2. Select System Cable" -bg gray80 -height 2 -relief ridge -borderwidth 1 -font w.cfont1
+    grid $w.hdr -row 0 -column 0 -columnspan 4 -sticky news -padx 12 -pady 6
+
+    # ---- section A : select by cable type ----
+    label $w.sec_a -text "Select by Cable Type" -bg gray88 -anchor w -padx 8 -font w.cfont2
+    grid $w.sec_a -row 1 -column 0 -columnspan 4 -sticky news -padx 12 -pady 4
+
+    set r 2 ; set c 0 ; set i 0
+    foreach entry $AESCANS_CABLE_TYPES {
+        set val [lindex $entry 0] ; set lbl [lindex $entry 2]
+        radiobutton $w.rbt$i -text $lbl -variable aescans_cable_type -value $val \
+            -bg gray94 -anchor w -font w.cfont2s -command aescans_cable_gen_id
+        grid $w.rbt$i -row $r -column $c -columnspan 2 -sticky w -padx 30
+        incr i
+        if {$c == 0} { set c 2 } else { set c 0 ; incr r }
+    }
+    incr r
+
+    # ---- section B : select by cable number (EtherCAT harness list, 2 columns) ----
+    label $w.sec_b -text "OR Select by Cable Number (EtherCAT harness, with joint)" -bg gray88 -anchor w -padx 8 -font w.cfont2
+    grid $w.sec_b -row $r -column 0 -columnspan 4 -sticky news -padx 12 -pady 4
+    incr r
+    set r0 $r ; set c 0 ; set i 0
+    set half [expr {([llength $AESCANS_CABLE_NUMBERS] + 1) / 2}]
+    foreach entry $AESCANS_CABLE_NUMBERS {
+        set val [lindex $entry 0] ; set lbl [lindex $entry 2]
+        radiobutton $w.rbn$i -text $lbl -variable aescans_cable_type -value $val \
+            -bg gray94 -anchor w -font w.cfont2s -command aescans_cable_gen_id
+        set rr [expr {$r0 + ($i % $half)}]
+        set cc [expr {($i / $half) * 2}]
+        grid $w.rbn$i -row $rr -column $cc -columnspan 2 -sticky w -padx 20
+        incr i
+    }
+    set r [expr {$r0 + $half}]
+
+    # ---- cable number (hand-entered unit #) + generated test serial ----
+    label $w.num_lbl -text "Cable Number :" -bg gray94 -anchor e -font w.cfont2
+    entry $w.num_ent -textvar aescans_cable_number -bg white -relief sunken -borderwidth 2 -font w.cfont2 -width 30
+    grid $w.num_lbl -row $r -column 0 -sticky e -padx 8 -pady 6
+    grid $w.num_ent -row $r -column 1 -columnspan 3 -sticky w -pady 6
+    incr r
+
+    label $w.id_lbl -text "Cable Test Serial Number :" -bg gray94 -anchor e -font w.cfont2
+    label $w.id_val -textvar aescans_cable_id -bg lightyellow -relief sunken -borderwidth 2 -font w.cfont2 -width 30
+    grid $w.id_lbl -row $r -column 0 -sticky e -padx 8 -pady 6
+    grid $w.id_val -row $r -column 1 -columnspan 3 -sticky w -pady 6
+    incr r
+
+    label  $w.rev -text "AESCANS Rev: $AESCANS_SCRIPT_REV" -bg gray94 -font w.cfont3
+    button $w.exit -text "Exit"    -command {set aescans_next -1} -height 1 -width 7 -font w.cfont2
+    button $w.back -text "< Back"  -command {set aescans_next 2}  -height 1 -width 8 -font w.cfont2
+    button $w.next -text "Next  >" -command {set aescans_next 1}  -height 1 -width 9 -font w.cfont2
+    grid $w.back -row $r -column 0 -pady 10
+    grid $w.exit -row $r -column 1 -columnspan 2 -pady 10
+    grid $w.next -row $r -column 3 -pady 10
+    incr r
+    grid $w.rev  -row $r -column 0 -padx 12 -pady 2 -sticky sw
+
+    grid columnconfigure $w 0 -weight 1
+    grid columnconfigure $w 1 -weight 1
+    grid columnconfigure $w 2 -weight 1
+    grid columnconfigure $w 3 -weight 1
+    grid rowconfigure $w $r -weight 1
+
+    wm protocol $w WM_DELETE_WINDOW {set aescans_next -1}
+
+    # default selection + ID
+    set aescans_cable_type "Main Robot PC Cable (DSub15 to RJ45)"
+    aescans_cable_gen_id
+    focus -force $w.next
+    bind $w <Return> "$w.next invoke"
+
+    set aescans_next 0
+    vwait aescans_next
+
+    font delete w.cfont1 ; font delete w.cfont2 ; font delete w.cfont2s ; font delete w.cfont3
+    destroy $w
+
+    if {$aescans_next == -1} { return 0 }
+    if {$aescans_next == 2}  { return 2 }
+    puts_log "INFO: AESCANS cable sel=$aescans_cable_type number=$aescans_cable_number test_sn=$aescans_cable_id"
+    return 1
 }
 
 #----------------------------------------------------------------------------------------------
@@ -933,12 +1264,16 @@ proc sifos_test_info_dialog { dialog_title_string radar_1_serial_number radar_1_
     catch {font delete w.font2}; font create w.font2 -family Helvetica -size 11 -weight normal 
     catch {font delete w.font3}; font create w.font3 -family Helvetica -size 3    -weight normal 
 
-    catch {image delete w.img0}; image create photo w.img0 -file "$PVASCRIPTS_DIR/2d_scanner_and_barcode.png" 
-    catch {image delete w.img1}; image create photo w.img1 -file "$PVASCRIPTS_DIR/uhnder_logo_1000_scale_6_25.png"    
-    catch {image delete w.img2}; image create photo w.img2 -file "$PVASCRIPTS_DIR/Pass.png"   
-    catch {image delete w.img3}; image create photo w.img3 -file "$PVASCRIPTS_DIR/Fail.png"   
-    catch {image delete w.img4}; image create photo w.img4 -file "$PVASCRIPTS_DIR/link_test.png"  
-    catch {image delete w.img5}; image create photo w.img5 -file "$PVASCRIPTS_DIR/start.png"  
+    # load dialog images; missing files degrade to empty placeholders instead of
+    # killing dialog construction (legacy Uhnder assets are not shipped with AESCANS)
+    foreach {img fname} {w.img0 2d_scanner_and_barcode.png w.img1 uhnder_logo_1000_scale_6_25.png \
+                         w.img2 Pass.png w.img3 Fail.png w.img4 link_test.png w.img5 start.png} {
+        catch {image delete $img}
+        if {[catch {image create photo $img -file "$PVASCRIPTS_DIR/$fname"}]} {
+            image create photo $img
+            puts_log "WARNING: dialog image missing: $PVASCRIPTS_DIR/$fname (blank placeholder used)"
+        }
+    }
 
     # widget declarations 
     label  $w.l0_0 -text " "                                -bg gray94      -height 1 -font w.font3
@@ -973,7 +1308,7 @@ proc sifos_test_info_dialog { dialog_title_string radar_1_serial_number radar_1_
     label  $w.l10_2 -text "STEP 3. Click Start"             -bg gray94  -height 3 -font w.font1
     label  $w.l10_3 -text " "                               -bg gray94  -height 1 -font w.font3
 
-    button $w.b1  -image w.img5                             -command {set done 1}   -height 3 -borderwidth 0 
+    button $w.b1  -text "START" -font w.font1               -command {set done 1}   -height 2 -width 12 -borderwidth 2 
     
     # results conditions and layout
     if { $radar_1_result ne "NA" } {        
@@ -1170,8 +1505,33 @@ if { $ping_check ne $RET_OK } {
 # -----------------------------------------------------------------------------------------------
 # AESCANS entry page : select the Device Under Test type before the test loop
 # -----------------------------------------------------------------------------------------------
-aescans_dut_select_dialog
-puts_log "INFO: AESCANS Device Under Test : $aescans_dut_type"
+# ---- STEP 1 <-> STEP 2 navigation loop : Back on a STEP 2 page returns to DUT select ----
+set aescans_flow done
+while {1} {
+    if {![aescans_dut_select_dialog]} {
+        puts "AESCANS exited. Shell remains active - source the script again to restart."
+        return
+    }
+    puts_log "INFO: AESCANS Device Under Test : $aescans_dut_type"
+
+    # ---- STEP 2 : context-sensitive DUT info page ----
+    if {$aescans_dut_type eq $DUT_TYPE_BOARD} {
+        set rc [aescans_board_info_dialog]
+    } elseif {$aescans_dut_type eq $DUT_TYPE_CABLE} {
+        set rc [aescans_cable_select_dialog]
+    } else {
+        # Custom Test : info page not yet specified
+        puts "Custom Test selected - custom test page not yet implemented."
+        set rc 1
+    }
+
+    if {$rc == 0} {
+        puts "AESCANS exited. Shell remains active - source the script again to restart."
+        return
+    }
+    if {$rc == 2} { continue }
+    break
+}
 
 set run_test_complete 0
 set test_run_number 0
