@@ -43,7 +43,65 @@ set AESCANS_IMAGES_DIR /home/apptronik/Sifos/AESCANS/images
 # SIMULATE: 1 = no DUTs; prefill fields, skip pings/relink, fake VeriPHY.
 #           0 = real hardware run.
 global SIMULATE
-set SIMULATE 1
+# SIMULATE is auto-detected after AESCANS_TEST_PORT is defined below :
+#   Sifos live       -> SIMULATE 0 (real instrument test engine)
+#   Sifos DEMO mode  -> SIMULATE 1 (simulated test engine)
+# Set AESCANS_SIMULATE_OVERRIDE to 0 or 1 to force; leave "" for auto-detect.
+set SIMULATE 0
+global AESCANS_SIMULATE_OVERRIDE
+set AESCANS_SIMULATE_OVERRIDE ""
+# AESCANS_SIM_FORCE_FAIL: 0 = alternate PASS/FAIL per run (FAIL runs: 1-3 random steps fail)
+#                         1 = every run FAILs (1-3 random steps)
+#                         2 = every run FAILs with ALL measurement steps failing
+#                         3 = demo cycle : PASS -> low failures (1-3) -> ALL failures -> repeat
+global AESCANS_SIM_FORCE_FAIL
+set AESCANS_SIM_FORCE_FAIL 3
+
+# Instrument test port for real (SIMULATE 0) board testing
+global AESCANS_TEST_PORT
+set AESCANS_TEST_PORT "1,1"
+
+# Board test PASS criteria : embedded defaults, overridden by board_test_criteria.tcl if present
+global AESCANS_BOARD_CRITERIA
+set AESCANS_BOARD_CRITERIA {
+    link_test { cycles 10 speed_mbps 100 duplex full gap_ms 100 link_timeout_sec 5 max_link_time_ms 2500 max_avg_link_ms 2500 }
+    snr       { pairs {2 3} avg 1 min_snr_db 30 }
+    psd       { pairs {2 3} start_mhz 1 stop_mhz 100 avg 8 min_psd_db -5 near_min_margin_db 5 near_min_freq_mhz 85 }
+    rx_power  { pairs {2 3} min_rx_db -5 }
+}
+# external criteria file overrides the embedded defaults when present (silent either way)
+catch {source [file join $PVASCRIPTS_DIR board_test_criteria.tcl]}
+
+# Cable test PASS criteria : embedded defaults, overridden by cable_test_criteria.tcl if present
+global AESCANS_CABLE_CRITERIA
+set AESCANS_CABLE_CRITERIA {
+    link_test { cycles 10 gap_ms 100 link_timeout_sec 10 expected_speed 1000 max_link_time_ms 5000 max_avg_link_ms 5000 }
+    snr       { pairs {1 2 3 4} avg 1 min_snr_db 30 }
+    psd       { pairs {1 2 3 4} start_mhz 1 stop_mhz 100 avg 8 min_psd_db -5 near_min_margin_db 5 near_min_freq_mhz 85 }
+    echo      { pairs {1 2 3 4} avg 1 max_echo_db -22 }
+    xtalk     { pair_groups {12 13 14 23 24 34} avg 1 max_xtalk_db -35 }
+    skew      { pairs {1 2 3 4} max_skew_ns 8 }
+    rx_power  { pairs {1 2 3 4} min_rx_db -5 }
+}
+catch {source [file join $PVASCRIPTS_DIR cable_test_criteria.tcl]}
+
+# ---- SIMULATE auto-detect : probe the instrument ----
+# Demo mode answers every pva_* command with "Not Supported by PSA Test Blades!";
+# a live instrument returns real link-monitor status. No connection at all also means
+# real testing is impossible, so simulation is used with a warning.
+if {$AESCANS_SIMULATE_OVERRIDE ne ""} {
+    set SIMULATE $AESCANS_SIMULATE_OVERRIDE
+    puts "INFO: SIMULATE forced to $SIMULATE by AESCANS_SIMULATE_OVERRIDE"
+} elseif {[catch {pva_link_mon $AESCANS_TEST_PORT stat} aescans_probe]} {
+    set SIMULATE 1
+    puts "WARNING: instrument probe failed ($aescans_probe) - SIMULATE set to 1"
+} elseif {[string first "Not Supported by PSA Test Blades" $aescans_probe] >= 0} {
+    set SIMULATE 1
+    puts "INFO: Sifos is in DEMO mode - SIMULATE set to 1 (pva_demo OFF + psa <ip> for real tests)"
+} else {
+    set SIMULATE 0
+    puts "INFO: Sifos live instrument detected - SIMULATE set to 0 (real board test engine active)"
+}
 global systemTime
 
 if {$DEBUG_LOG_FILE_ENABLE} {
@@ -112,7 +170,7 @@ set UHPASS_DATA_SCHEMA 2
 # -----------------------------------------------------------------------------------------------
 # AESCANS script revision
 global AESCANS_SCRIPT_REV
-set AESCANS_SCRIPT_REV 0.1
+set AESCANS_SCRIPT_REV 0.36
 
 # Number of link/re-link repetitions at EACH speed x master/slave x MDI/MDI-X configuration
 # (Phase 1 repetitive link test). 100% of links must succeed or the link test FAILS and
@@ -141,12 +199,16 @@ global aescans_part_number
 set aescans_part_number ""
 global aescans_serial_number
 set aescans_serial_number ""
+global aescans_board_type
+set aescans_board_type "NONE"
 global aescans_cable_type
-set aescans_cable_type ""
+set aescans_cable_type "NONE"
 global aescans_cable_id
 set aescans_cable_id ""
 global aescans_cable_number
 set aescans_cable_number ""
+global aescans_cable_scan
+set aescans_cable_scan ""
 
 # Screen size dimension of the AESCANS entry (DUT select) dialog in (pixels)
 global AESCANS_ENTRY_DIALOG_GEOMETRY
@@ -787,7 +849,8 @@ puts_log "DEBUG: aescans_dut_select_dialog{...} procedure"
 #               Device Under Test (DUT) type selection. The Next button advances to the DUT
 #               scan/info page.
 #               Images expected in: $AESCANS_IMAGES_DIR/
-#                   apptronik_logo.png, sifos_logo.png, apollo_a2.png, pva3002.png
+#                   apptronik_logo.png, sifos_logo.png, apollo_a2.png, pva3002.png, test_running.png,
+#                   barcode_printer.png
 # Parmmeters : none
 # Returns : selected DUT type string via global aescans_dut_type
 #           (one of DUT_TYPE_BOARD | DUT_TYPE_CABLE | DUT_TYPE_CUSTOM)
@@ -858,7 +921,7 @@ proc aescans_dut_select_dialog {} {
     button $w.next -text "Next  >" -command {set aescans_next 1} -height 1 -width 9 -font w.sfont2
 
     # ---- layout ----
-    grid $w.f0 -row 0 -column 0 -rowspan 12 -columnspan 4 -sticky news
+    grid $w.f0 -row 0 -column 0 -rowspan 13 -columnspan 4 -sticky news
 
     grid $w.banner_apptronik -row 0 -column 0 -rowspan 2 -padx 12 -pady 10 -sticky w
     grid $w.banner_title_1   -row 0 -column 1 -columnspan 3 -pady 4 -sticky s
@@ -879,9 +942,9 @@ proc aescans_dut_select_dialog {} {
 
     grid $w.spacer2 -row 10 -column 0 -columnspan 4 -sticky news
 
-    grid $w.rev  -row 11 -column 0 -padx 12 -pady 12 -sticky sw
-    grid $w.exit -row 11 -column 1 -padx 4 -pady 12 -sticky w
-    grid $w.next -row 11 -column 2 -columnspan 2 -pady 12
+    grid $w.exit -row 11 -column 1 -padx 4 -pady 6 -sticky s
+    grid $w.next -row 11 -column 2 -columnspan 2 -pady 6 -sticky s
+    grid $w.rev  -row 12 -column 0 -columnspan 4 -pady 4 -sticky s
 
     grid columnconfigure $w 0 -weight 1
     grid columnconfigure $w 1 -weight 1
@@ -932,9 +995,54 @@ puts_log "DEBUG: aescans_board_info_dialog{...} procedure"
 #               into part number + serial number. ADJUST parse to the actual label format.
 # Returns : 1 = Next (aescans_part_number / aescans_serial_number set), 0 = Exit
 # -----------------------------------------------------------------------------------------------
+# EtherCAT board catalog : {pcba_apn  label(with joints)}
+global AESCANS_BOARD_TYPES
+set AESCANS_BOARD_TYPES {
+    {820-000078 "RB430 / PB550 / PB1000  Axon HP (820-000078)  torso/thigh/hip"}
+    {820-000070 "RB150 / PB250 / PB320  Axon MP (820-000070)  shoulder/elbow/shank/leg"}
+    {820-000080 "PB70  Axon LP (820-000080)  wrist/neck small"}
+    {820-000106 "Wrist Controller (820-000106)  wrist/neck, EE interface"}
+    {820-000064 "Splitter Digital (820-000064)  arm/pelvis/leg splitters"}
+    {820-000089 "Splitter Breakout 2 ARM (820-000089)"}
+    {820-000091 "Splitter Breakout 2 PELVIS (820-000091)"}
+    {820-000090 "Splitter Breakout 2 LEG (820-000090)"}
+    {820-000075 "Body/Head Hydra (820-000075)  ECAT distribution"}
+}
+
+proc aescans_board_select { w apn } {
+    global aescans_part_number
+    set aescans_part_number $apn
+    aescans_board_validate $w
+    focus $w.sn_ent
+}
+
+# Board identity format validation. Reference barcode: 820-000064-E:26020187165WH01
+#   Part Number   : NNN-NNNNNN with optional -REV suffix (e.g. 820-000064-E, 820-000078)
+#   Serial Number : 8-24 alphanumeric characters       (e.g. 26020187165WH01)
+proc aescans_valid_board_pn { pn } {
+    return [regexp {^\d{3}-\d{6}(-[A-Za-z0-9]{1,3})?$} [string trim $pn]]
+}
+proc aescans_valid_board_sn { sn } {
+    return [regexp {^[A-Za-z0-9]{8,24}$} [string trim $sn]]
+}
 proc aescans_board_validate { w } {
     global aescans_part_number aescans_serial_number
-    if {[string trim $aescans_part_number] ne "" && [string trim $aescans_serial_number] ne ""} {
+    # guard : page may be mid-construction or already torn down
+    if {![winfo exists $w.pn_ent] || ![winfo exists $w.sn_ent] || ![winfo exists $w.next]} { return }
+    set pn_ok [aescans_valid_board_pn $aescans_part_number]
+    set sn_ok [aescans_valid_board_sn $aescans_serial_number]
+    # entry background feedback : white = valid/empty, pink = invalid content
+    if {[string trim $aescans_part_number] eq "" || $pn_ok} {
+        $w.pn_ent configure -bg white
+    } else {
+        $w.pn_ent configure -bg "#FFD6D6"
+    }
+    if {[string trim $aescans_serial_number] eq "" || $sn_ok} {
+        $w.sn_ent configure -bg white
+    } else {
+        $w.sn_ent configure -bg "#FFD6D6"
+    }
+    if {$pn_ok && $sn_ok} {
         $w.next configure -state normal
     } else {
         $w.next configure -state disabled
@@ -945,8 +1053,13 @@ proc aescans_board_scan_parse { w } {
     global aescans_board_scan aescans_part_number aescans_serial_number
     set scan [string trim $aescans_board_scan]
     if {$scan eq ""} { return }
-    # split on first separator: comma / semicolon / whitespace
-    if {[regexp {^([^,;\s]+)[,;\s]+(.+)$} $scan -> pn sn]} {
+    # Production board 2D barcode format:  <part-number>:<serial-number>
+    #   e.g.  820-000064-E:26020187165WH01
+    if {[regexp {^([^:]+):(.+)$} $scan -> pn sn]} {
+        set aescans_part_number   [string trim $pn]
+        set aescans_serial_number [string trim $sn]
+    } elseif {[regexp {^([^,;\s]+)[,;\s]+(.+)$} $scan -> pn sn]} {
+        # fallback: comma / semicolon / whitespace delimited
         set aescans_part_number   [string trim $pn]
         set aescans_serial_number [string trim $sn]
     } else {
@@ -964,7 +1077,7 @@ proc aescans_board_info_dialog {} {
     global AESCANS_IMAGES_DIR
 
     set w [toplevel .[clock seconds]]
-    wm geometry $w "780x760+50+20"
+    wm geometry $w "1060x900+30+10"
     wm title $w "AESCANS - System Board Test Info"
 
     catch {font delete w.bfont1}; font create w.bfont1 -family Verdana -size 14 -weight bold
@@ -972,7 +1085,7 @@ proc aescans_board_info_dialog {} {
     catch {font delete w.bfont3}; font create w.bfont3 -family Verdana -size 9
 
     # images : boards photo (top), scanner + 2D barcode (scan row); missing files degrade to blanks
-    foreach {img fname sub} {w.bimg0 apollo_a2_boards.png 3 w.bimg1 scanner.png 2 w.bimg2 barcode_2d.png 2} {
+    foreach {img fname sub} {w.bimg0 apollo_a2_boards_wide.png 1 w.bimg1 scanner.png 2 w.bimg2 barcode_2d.png 2 w.bimg3 barcode_printer.png 4} {
         catch {image delete $img}
         catch {image delete ${img}_raw}
         if {[catch {image create photo ${img}_raw -file "$AESCANS_IMAGES_DIR/$fname"}]} {
@@ -987,16 +1100,21 @@ proc aescans_board_info_dialog {} {
 
     frame $w.f0 -bg gray94
 
+    global AESCANS_BOARD_TYPES
+
     label $w.hdr -text "STEP 2. System Board Info" -bg gray80 -height 2 -relief ridge -borderwidth 1 -font w.bfont1
 
     # boards photo at top of page
     label $w.boards_pic -image w.bimg0 -bg gray94
 
-    # scan row : scanner + barcode pictures with the scan input beside them
+    # ---- section A : select board type (user hand-types the Serial Number) ----
+    label $w.sec_a -text "Select EtherCAT Board Type (then hand-type the Serial Number)" -bg gray88 -anchor w -padx 8 -font w.bfont2
+
+    # ---- section B : scan barcode ----
+    label $w.sec_b -text "OR Scan 2D Barcode (populates Part Number and Serial Number below)" -bg gray88 -anchor w -padx 8 -font w.bfont2
     label $w.scan_img -image w.bimg1 -bg gray94
     label $w.bc_img   -image w.bimg2 -bg gray94
     entry $w.scan_ent -textvar aescans_board_scan -bg lightyellow -relief sunken -borderwidth 2 -font w.bfont2 -width 28
-    label $w.scan_hint -text "Scan the 2D barcode (populates the fields below) - or type them by hand" -bg gray94 -font w.bfont3
 
     label $w.pn_lbl -text "Part Number :"   -bg gray94 -anchor e -font w.bfont2
     entry $w.pn_ent -textvar aescans_part_number -bg white -relief sunken -borderwidth 2 -font w.bfont2 -width 36
@@ -1008,34 +1126,72 @@ proc aescans_board_info_dialog {} {
     button $w.back -text "< Back"  -command {set aescans_next 2}  -height 1 -width 8 -font w.bfont2
     button $w.next -text "Next  >" -command {set aescans_next 1}  -height 1 -width 9 -font w.bfont2 -state disabled
 
-    grid $w.f0 -row 0 -column 0 -rowspan 10 -columnspan 3 -sticky news
+    grid $w.f0 -row 0 -column 0 -rowspan 40 -columnspan 4 -sticky news
 
-    grid $w.hdr        -row 0 -column 0 -columnspan 3 -sticky news -padx 12 -pady 8
-    grid $w.boards_pic -row 1 -column 0 -columnspan 3 -pady 4
+    grid $w.hdr        -row 0 -column 0 -columnspan 4 -sticky news -padx 12 -pady 6
+    grid $w.boards_pic -row 1 -column 0 -columnspan 4 -pady 2
 
-    grid $w.scan_img   -row 2 -column 0 -padx 8 -pady 6 -sticky e
-    grid $w.bc_img     -row 2 -column 1 -padx 4 -pady 6 -sticky w
-    grid $w.scan_ent   -row 2 -column 2 -sticky w -padx 4
-    grid $w.scan_hint  -row 3 -column 0 -columnspan 3
+    grid $w.sec_a      -row 2 -column 0 -columnspan 4 -sticky news -padx 12 -pady 4
+    set r 3 ; set c 0 ; set i 0
+    foreach entry $AESCANS_BOARD_TYPES {
+        set apn [lindex $entry 0] ; set lbl [lindex $entry 1]
+        radiobutton $w.rbb$i -text $lbl -variable aescans_board_type -value "$apn|$i" \
+            -bg gray94 -anchor w -font w.bfont3 -command [list aescans_board_select $w $apn]
+        grid $w.rbb$i -row $r -column $c -columnspan 2 -sticky w -padx 20
+        incr i
+        if {$c == 0} { set c 2 } else { set c 0 ; incr r }
+    }
+    incr r
 
-    grid $w.pn_lbl    -row 4 -column 0 -sticky e -padx 8 -pady 8
-    grid $w.pn_ent    -row 4 -column 1 -columnspan 2 -sticky w -pady 8
-    grid $w.sn_lbl    -row 5 -column 0 -sticky e -padx 8 -pady 8
-    grid $w.sn_ent    -row 5 -column 1 -columnspan 2 -sticky w -pady 8
+    grid $w.sec_b      -row $r -column 0 -columnspan 4 -sticky news -padx 12 -pady 4
+    incr r
+    grid $w.scan_img   -row $r -column 0 -padx 8 -pady 4 -sticky e
+    grid $w.bc_img     -row $r -column 1 -padx 4 -pady 4 -sticky w
+    grid $w.scan_ent   -row $r -column 2 -sticky w -padx 4
+    # barcode label printer + print button, right of the scan entry
+    frame $w.printfr -bg gray94
+    label $w.printfr.pic -image w.bimg3 -bg gray94
+    button $w.printfr.btn -text "Print Barcode" -command aescans_print_board_barcode -height 1 -width 13 -font w.bfont3
+    grid $w.printfr.pic -row 0 -column 0
+    grid $w.printfr.btn -row 1 -column 0 -pady 4
+    grid $w.printfr    -row $r -column 3 -sticky w -padx 8 -pady 4
+    incr r
 
-    grid $w.back -row 8 -column 0 -pady 12
-    grid $w.exit -row 8 -column 1 -pady 12
-    grid $w.next -row 8 -column 2 -pady 12
-    grid $w.rev  -row 9 -column 0 -padx 12 -pady 2 -sticky sw
+    # spacer rows between board list and entry fields
+    label $w.spc1 -text " " -bg gray94 -font w.bfont3
+    grid $w.spc1 -row $r -column 0 -columnspan 4 -sticky news
+    incr r
+    label $w.spc2 -text " " -bg gray94 -font w.bfont3
+    grid $w.spc2 -row $r -column 0 -columnspan 4 -sticky news
+    incr r
+
+    grid $w.pn_lbl    -row $r -column 0 -sticky e -padx 8 -pady 6
+    grid $w.pn_ent    -row $r -column 1 -columnspan 3 -sticky w -pady 6
+    incr r
+    grid $w.sn_lbl    -row $r -column 0 -sticky e -padx 8 -pady 6
+    grid $w.sn_ent    -row $r -column 1 -columnspan 3 -sticky w -pady 6
+    incr r
+
+    grid $w.back -row $r -column 0 -pady 6 -sticky s
+    grid $w.exit -row $r -column 1 -columnspan 2 -pady 6 -sticky s
+    grid $w.next -row $r -column 3 -pady 6 -sticky s
+    grid rowconfigure $w $r -weight 1
+    incr r
+    grid $w.rev  -row $r -column 0 -columnspan 4 -pady 4 -sticky s
 
     grid columnconfigure $w 0 -weight 1
     grid columnconfigure $w 1 -weight 1
     grid columnconfigure $w 2 -weight 1
-    grid rowconfigure $w 9 -weight 1
+    grid columnconfigure $w 3 -weight 1
 
-    # scanner sends Enter after the code
-    bind $w.scan_ent <Return> [list aescans_board_scan_parse $w]
-    # manual typing enables Next once both fields have content
+    # fresh page : no board type pre-selected. NOTE: must not be "" - empty string matches the
+    # radiobutton default -tristatevalue and renders every radio in tristate (looks selected).
+    set aescans_board_type "NONE"
+
+    # scanner sends Enter after the code; FocusOut covers scanners with no CR suffix
+    bind $w.scan_ent <Return>   [list aescans_board_scan_parse $w]
+    bind $w.scan_ent <FocusOut> [list aescans_board_scan_parse $w]
+    # manual typing enables Next once both fields hold format-valid values
     bind $w.pn_ent <KeyRelease> [list aescans_board_validate $w]
     bind $w.sn_ent <KeyRelease> [list aescans_board_validate $w]
     wm protocol $w WM_DELETE_WINDOW {set aescans_next -1}
@@ -1048,7 +1204,7 @@ proc aescans_board_info_dialog {} {
     vwait aescans_next
 
     font delete w.bfont1 ; font delete w.bfont2 ; font delete w.bfont3
-    catch {image delete w.bimg0} ; catch {image delete w.bimg1} ; catch {image delete w.bimg2}
+    catch {image delete w.bimg0} ; catch {image delete w.bimg1} ; catch {image delete w.bimg2} ; catch {image delete w.bimg3}
     destroy $w
 
     if {$aescans_next == -1} { return 0 }
@@ -1109,6 +1265,49 @@ set AESCANS_CABLE_NUMBERS {
     {810-000344 810-000344 "810-000344  RTC PC > network switch (Ethernet)"}
 }
 
+# -----------------------------------------------------------------------------------------------
+# Name : aescans_print_barcode
+# Description : print a label for the generated Cable Serial Number. Label printer integration
+#               (Brady M510) is the next build - for now logs the request and confirms on screen.
+# Parmmeters : none (uses aescans_cable_id)
+# Returns : none
+# -----------------------------------------------------------------------------------------------
+# -----------------------------------------------------------------------------------------------
+# Name : aescans_print_board_barcode
+# Description : print the board identity 2D barcode label PN:SN (e.g. 820-000064-E:26020187165WH01).
+#               Label printer integration (Brady M510) is the next build - logs and confirms.
+# Parmmeters : none (uses aescans_part_number / aescans_serial_number)
+# Returns : none
+# -----------------------------------------------------------------------------------------------
+proc aescans_print_board_barcode {} {
+    global aescans_part_number aescans_serial_number
+    if {![aescans_valid_board_pn $aescans_part_number] || ![aescans_valid_board_sn $aescans_serial_number]} {
+        tk_messageBox -type ok -icon warning -title "Print Barcode" \
+            -message "No valid Part Number / Serial Number to print." \
+            -detail "Select a board type and enter the Serial Number, or scan the 2D barcode first."
+        return
+    }
+    set code "[string trim $aescans_part_number]:[string trim $aescans_serial_number]"
+    puts_log "INFO: Print barcode request : $code"
+    tk_messageBox -type ok -icon info -title "Print Barcode" \
+        -message "Label sent to printer (integration: next build)" \
+        -detail "Board barcode: $code"
+}
+
+proc aescans_print_barcode {} {
+    global aescans_cable_id
+    if {![aescans_valid_cable_sn $aescans_cable_id]} {
+        tk_messageBox -type ok -icon warning -title "Print Barcode" \
+            -message "No valid Cable Serial Number to print." \
+            -detail "Select a cable type / number or scan a barcode first."
+        return
+    }
+    puts_log "INFO: Print barcode request : $aescans_cable_id"
+    tk_messageBox -type ok -icon info -title "Print Barcode" \
+        -message "Label sent to printer (integration: next build)" \
+        -detail "Cable Serial Number: $aescans_cable_id"
+}
+
 proc aescans_cable_gen_id {} {
     global aescans_cable_type aescans_cable_id aescans_cable_number
     global AESCANS_CABLE_TYPES AESCANS_CABLE_NUMBERS
@@ -1124,16 +1323,71 @@ proc aescans_cable_gen_id {} {
         }
     }
     set aescans_cable_id "CBL-${code}-[clock format [clock seconds] -format %Y%m%d-%H%M%S]"
+    # re-validate the Next gate whenever the identity regenerates
+    global aescans_cable_win
+    if {[info exists aescans_cable_win] && $aescans_cable_win ne "" && [winfo exists $aescans_cable_win]} {
+        aescans_cable_validate $aescans_cable_win
+    }
+}
+
+# Cable identity format validation.
+#   Cable Number : harness APN NNN-NNNNNN with optional -REV suffix (e.g. 810-000352)
+#                  or a cable type code (e.g. PC-DS15, CAL-CAT6E)
+#   Cable Serial : generated CBL-<code>-YYYYMMDD-HHMMSS, code must be known
+proc aescans_valid_cable_number { num } {
+    set num [string trim $num]
+    if {[regexp {^\d{3}-\d{6}(-[A-Za-z0-9]{1,3})?$} $num]} { return 1 }
+    if {[regexp {^[A-Z]{2,10}(-[A-Z0-9]{1,6})?$} $num]} { return 1 }
+    return 0
+}
+proc aescans_valid_cable_sn { sn } {
+    set sn [string trim $sn]
+    if {[string match "*UNKNOWN*" $sn]} { return 0 }
+    # CBL-<code>-YYYYMMDD-HHMMSS where <code> is a harness APN or cable type code
+    #   e.g. CBL-840-000045-20260813-163022 , CBL-PC-DS15-20260813-163022
+    if {![regexp {^CBL-(.+)-(\d{8})-(\d{6})$} $sn -> code date time]} { return 0 }
+    if {![aescans_valid_cable_number $code]} { return 0 }
+    # timestamp plausibility : month 01-12, day 01-31, hour 00-23, min/sec 00-59
+    scan [string range $date 4 5] %d mm ; scan [string range $date 6 7] %d dd
+    scan [string range $time 0 1] %d hh ; scan [string range $time 2 3] %d mi
+    scan [string range $time 4 5] %d ss
+    if {$mm < 1 || $mm > 12 || $dd < 1 || $dd > 31} { return 0 }
+    if {$hh > 23 || $mi > 59 || $ss > 59} { return 0 }
+    return 1
+}
+proc aescans_cable_validate { w } {
+    global aescans_cable_number aescans_cable_id
+    # guard : page may be mid-construction or already torn down
+    if {![winfo exists $w.num_ent] || ![winfo exists $w.id_val] || ![winfo exists $w.next]} { return }
+    set num_ok [aescans_valid_cable_number $aescans_cable_number]
+    set sn_ok  [aescans_valid_cable_sn $aescans_cable_id]
+    if {[string trim $aescans_cable_number] eq "" || $num_ok} {
+        $w.num_ent configure -bg white
+    } else {
+        $w.num_ent configure -bg "#FFD6D6"
+    }
+    if {[string trim $aescans_cable_id] eq "" || $sn_ok} {
+        $w.id_val configure -bg lightyellow
+    } else {
+        $w.id_val configure -bg "#FFD6D6"
+    }
+    if {$num_ok && $sn_ok} {
+        $w.next configure -state normal
+    } else {
+        $w.next configure -state disabled
+    }
 }
 
 proc aescans_cable_select_dialog {} {
     global AESCANS_SCRIPT_REV
     global aescans_next
-    global aescans_cable_type aescans_cable_id
+    global aescans_cable_type aescans_cable_id aescans_cable_number aescans_cable_scan
     global AESCANS_CABLE_TYPES AESCANS_CABLE_NUMBERS
 
     set w [toplevel .[clock seconds]]
-    wm geometry $w "1060x900+30+10"
+    global aescans_cable_win
+    set aescans_cable_win $w
+    wm geometry $w "1060x980+30+5"
     wm title $w "AESCANS - System Cable Test Info"
 
     catch {font delete w.cfont1}; font create w.cfont1 -family Verdana -size 14 -weight bold
@@ -1179,14 +1433,61 @@ proc aescans_cable_select_dialog {} {
     }
     set r [expr {$r0 + $half}]
 
+    # ---- section C : scan cable barcode (consistent with board page) ----
+    label $w.sec_c -text "OR Scan Cable Barcode (populates Cable Number below)" -bg gray88 -anchor w -padx 8 -font w.cfont2
+    grid $w.sec_c -row $r -column 0 -columnspan 4 -sticky news -padx 12 -pady 4
+    incr r
+    global AESCANS_IMAGES_DIR
+    catch {image delete w.cimg1} ; catch {image delete w.cimg1_raw}
+    catch {image delete w.cimg2} ; catch {image delete w.cimg2_raw}
+    catch {image delete w.cimg3} ; catch {image delete w.cimg3_raw}
+    foreach {img fname sub} {w.cimg1 scanner.png 2 w.cimg2 barcode_2d.png 2 w.cimg3 barcode_printer.png 4} {
+        if {[catch {image create photo ${img}_raw -file "$AESCANS_IMAGES_DIR/$fname"}]} {
+            image create photo $img
+            puts_log "WARNING: cable page image missing: $AESCANS_IMAGES_DIR/$fname"
+        } else {
+            image create photo $img
+            $img copy ${img}_raw -subsample $sub $sub
+            image delete ${img}_raw
+        }
+    }
+    label $w.scan_img -image w.cimg1 -bg gray94
+    label $w.bc_img   -image w.cimg2 -bg gray94
+    entry $w.scan_ent -textvar aescans_cable_scan -bg lightyellow -relief sunken -borderwidth 2 -font w.cfont2 -width 28
+    # barcode label printer + print button, right of the scan entry
+    frame $w.printfr -bg gray94
+    label $w.printfr.pic -image w.cimg3 -bg gray94
+    button $w.printfr.btn -text "Print Barcode" -command aescans_print_barcode -height 1 -width 13 -font w.cfont2s
+    grid $w.printfr.pic -row 0 -column 0
+    grid $w.printfr.btn -row 1 -column 0 -pady 4
+    grid $w.scan_img -row $r -column 0 -padx 8 -pady 4 -sticky e
+    grid $w.bc_img   -row $r -column 1 -padx 4 -pady 4 -sticky w
+    grid $w.scan_ent -row $r -column 2 -sticky w -padx 4
+    grid $w.printfr  -row $r -column 3 -sticky w -padx 8 -pady 4
+    bind $w.scan_ent <Return> {
+        set aescans_cable_number [string trim $aescans_cable_scan]
+        aescans_cable_gen_id
+    }
+    incr r
+
+    # spacer rows below the barcode scan section
+    label $w.cspc1 -text " " -bg gray94 -font w.cfont3
+    grid $w.cspc1 -row $r -column 0 -columnspan 4 -sticky news
+    incr r
+    label $w.cspc2 -text " " -bg gray94 -font w.cfont3
+    grid $w.cspc2 -row $r -column 0 -columnspan 4 -sticky news
+    incr r
+
     # ---- cable number (hand-entered unit #) + generated test serial ----
     label $w.num_lbl -text "Cable Number :" -bg gray94 -anchor e -font w.cfont2
     entry $w.num_ent -textvar aescans_cable_number -bg white -relief sunken -borderwidth 2 -font w.cfont2 -width 30
     grid $w.num_lbl -row $r -column 0 -sticky e -padx 8 -pady 6
     grid $w.num_ent -row $r -column 1 -columnspan 3 -sticky w -pady 6
+    # manual cable-number typing revalidates (bind MUST follow widget creation)
+    bind $w.num_ent <KeyRelease> [list aescans_cable_validate $w]
     incr r
 
-    label $w.id_lbl -text "Cable Test Serial Number :" -bg gray94 -anchor e -font w.cfont2
+    label $w.id_lbl -text "Cable Serial Number :" -bg gray94 -anchor e -font w.cfont2
     label $w.id_val -textvar aescans_cable_id -bg lightyellow -relief sunken -borderwidth 2 -font w.cfont2 -width 30
     grid $w.id_lbl -row $r -column 0 -sticky e -padx 8 -pady 6
     grid $w.id_val -row $r -column 1 -columnspan 3 -sticky w -pady 6
@@ -1195,36 +1496,126 @@ proc aescans_cable_select_dialog {} {
     label  $w.rev -text "AESCANS Rev: $AESCANS_SCRIPT_REV" -bg gray94 -font w.cfont3
     button $w.exit -text "Exit"    -command {set aescans_next -1} -height 1 -width 7 -font w.cfont2
     button $w.back -text "< Back"  -command {set aescans_next 2}  -height 1 -width 8 -font w.cfont2
-    button $w.next -text "Next  >" -command {set aescans_next 1}  -height 1 -width 9 -font w.cfont2
-    grid $w.back -row $r -column 0 -pady 10
-    grid $w.exit -row $r -column 1 -columnspan 2 -pady 10
-    grid $w.next -row $r -column 3 -pady 10
+    button $w.next -text "Next  >" -command {set aescans_next 1}  -height 1 -width 9 -font w.cfont2 -state disabled
+    grid $w.back -row $r -column 0 -pady 6 -sticky s
+    grid $w.exit -row $r -column 1 -columnspan 2 -pady 6 -sticky s
+    grid $w.next -row $r -column 3 -pady 6 -sticky s
+    grid rowconfigure $w $r -weight 1
     incr r
-    grid $w.rev  -row $r -column 0 -padx 12 -pady 2 -sticky sw
+    grid $w.rev  -row $r -column 0 -columnspan 4 -pady 4 -sticky s
 
     grid columnconfigure $w 0 -weight 1
     grid columnconfigure $w 1 -weight 1
     grid columnconfigure $w 2 -weight 1
     grid columnconfigure $w 3 -weight 1
-    grid rowconfigure $w $r -weight 1
 
     wm protocol $w WM_DELETE_WINDOW {set aescans_next -1}
 
-    # default selection + ID
-    set aescans_cable_type "Main Robot PC Cable (DSub15 to RJ45)"
-    aescans_cable_gen_id
+    # fresh page : no cable pre-selected. NOTE: must not be "" - empty string matches the
+    # radiobutton default -tristatevalue and renders every radio in tristate (looks selected).
+    set aescans_cable_type "NONE"
+    set aescans_cable_number ""
+    set aescans_cable_id ""
+    aescans_cable_validate $w
     focus -force $w.next
     bind $w <Return> "$w.next invoke"
 
     set aescans_next 0
     vwait aescans_next
 
+    set aescans_cable_win ""
     font delete w.cfont1 ; font delete w.cfont2 ; font delete w.cfont2s ; font delete w.cfont3
+    catch {image delete w.cimg1} ; catch {image delete w.cimg2} ; catch {image delete w.cimg3}
     destroy $w
 
     if {$aescans_next == -1} { return 0 }
     if {$aescans_next == 2}  { return 2 }
     puts_log "INFO: AESCANS cable sel=$aescans_cable_type number=$aescans_cable_number test_sn=$aescans_cable_id"
+    return 1
+}
+
+#----------------------------------------------------------------------------------------------
+puts_log "DEBUG: aescans_setup_verify_dialog{...} procedure"
+# -----------------------------------------------------------------------------------------------
+# Name : aescans_setup_verify_dialog
+# Description : STEP 3 test setup verification page. Shows the physical setup diagram for the
+#               selected DUT type and asks the user to verify link lights before testing.
+#               mode = board : PVA powered, Sifos computer on, board powered, golden cable to
+#                              Test Port 1, Port 1 LINK light LIT
+#               mode = cable : TP-Link TL-SG108 port 4 <-> golden <-> DUT cable <-> golden <->
+#                              Sifos Test Port 1; both link lights LIT
+# Returns : 1 = RUN TEST, 2 = Back, 0 = Exit
+# -----------------------------------------------------------------------------------------------
+proc aescans_setup_verify_dialog { mode } {
+    global AESCANS_SCRIPT_REV AESCANS_IMAGES_DIR
+    global aescans_next
+
+    if {$mode eq "board"} {
+        set pic board_test_setup.png
+        set title "AESCANS - Board Test Setup"
+        set verify "Verify Sifos Test Port 1 LINK light is LIT - board Phy functioning, ready to test."
+    } else {
+        set pic cable_test_setup.png
+        set title "AESCANS - Cable Test Setup"
+        set verify "Verify TP-Link Port 4 AND Sifos Test Port 1 link lights are LIT - ready to test."
+    }
+
+    set w [toplevel .[clock seconds]]
+    wm geometry $w "1060x700+30+20"
+    wm title $w $title
+
+    catch {font delete w.sfont1}; font create w.sfont1 -family Verdana -size 14 -weight bold
+    catch {font delete w.sfont2}; font create w.sfont2 -family Verdana -size 12
+    catch {font delete w.sfont3}; font create w.sfont3 -family Verdana -size 9
+
+    catch {image delete w.simg_setup}
+    if {[catch {image create photo w.simg_setup -file "$AESCANS_IMAGES_DIR/$pic"}]} {
+        image create photo w.simg_setup
+        puts_log "WARNING: setup image missing: $AESCANS_IMAGES_DIR/$pic"
+    }
+
+    frame $w.f0 -bg gray94
+    grid $w.f0 -row 0 -column 0 -rowspan 8 -columnspan 4 -sticky news
+
+    label $w.hdr -text "STEP 3. Test Setup Verification" -bg gray80 -height 2 -relief ridge -borderwidth 1 -font w.sfont1
+    grid $w.hdr -row 0 -column 0 -columnspan 4 -sticky news -padx 12 -pady 6
+
+    label $w.pic -image w.simg_setup -bg white -relief sunken -borderwidth 1
+    grid $w.pic -row 1 -column 0 -columnspan 4 -padx 16 -pady 6
+
+    label $w.verify -text $verify -bg "#E0F7E0" -relief ridge -borderwidth 1 -padx 10 -pady 8 -font w.sfont2 -wraplength 960
+    grid $w.verify -row 2 -column 0 -columnspan 4 -padx 16 -pady 8 -sticky news
+
+    button $w.exit -text "Exit"      -command {set aescans_next -1} -height 1 -width 7  -font w.sfont2
+    button $w.back -text "< Back"    -command {set aescans_next 2}  -height 1 -width 8  -font w.sfont2
+    button $w.run  -text "RUN TEST"  -command {set aescans_next 1}  -height 2 -width 12 -font w.sfont1 -bg "#6FC58B" -activebackground "#8FDCA8"
+
+    grid $w.back -row 6 -column 0 -pady 6 -sticky s
+    grid $w.exit -row 6 -column 1 -columnspan 2 -pady 6 -sticky s
+    grid $w.run  -row 6 -column 3 -pady 6 -sticky se -padx 24
+    grid rowconfigure $w 6 -weight 1
+    label $w.rev -text "AESCANS Rev: $AESCANS_SCRIPT_REV" -bg gray94 -font w.sfont3
+    grid $w.rev -row 7 -column 0 -columnspan 4 -pady 4 -sticky s
+
+    grid columnconfigure $w 0 -weight 1
+    grid columnconfigure $w 1 -weight 1
+    grid columnconfigure $w 2 -weight 1
+    grid columnconfigure $w 3 -weight 1
+
+    wm protocol $w WM_DELETE_WINDOW {set aescans_next -1}
+    focus -force $w.run
+    bind $w <Return> "$w.run invoke"
+
+    set aescans_next 0
+    vwait aescans_next
+
+    font delete w.sfont1 ; font delete w.sfont2 ; font delete w.sfont3
+    catch {image delete w.simg_setup}
+    destroy $w
+
+    if {$aescans_next == -1} { return 0 }
+    if {$aescans_next == 2}  { return 2 }
+    puts_log "INFO: AESCANS STEP 3 setup verified ($mode) - RUN TEST"
     return 1
 }
 
@@ -1477,6 +1868,1482 @@ proc update_test_progress {} {
 }
 
 #----------------------------------------------------------------------------------------------
+puts_log "DEBUG: board test engine (real instrument) procedures"
+# ================================================================================================
+# STEP 4 REAL BOARD TEST ENGINE (SIMULATE 0)
+# ------------------------------------------------------------------------------------------------
+# Command handling derived from Sharpa_Ethernet_Connect_Test_v1.tcl (validated on hardware).
+# PASS criteria come from AESCANS_BOARD_CRITERIA (board_test_criteria.tcl, sourced at startup).
+# Each aescans_bt_* step proc returns a dict:
+#     status PASS|FAIL|ABORT   fails {{measurement value criteria} ...}
+# Measured data accumulates in the global dict aescans_bt_data for the results CSV.
+# ================================================================================================
+
+# results-dict accessor : NA when a measurement never ran (shared by board and cable stores)
+proc _bt { key } { global aescans_bt_data
+    return [expr {[dict exists $aescans_bt_data $key] ? [dict get $aescans_bt_data $key] : "NA"}] }
+
+# RFC-4180 CSV escaping : quote any field containing comma / quote / newline
+# (the test port "1,1" was splitting into two columns and shifting the row)
+proc aescans_csv_field { v } {
+    if {[regexp {[",\n]} $v]} {
+        set v [string map [list \" \"\"] $v]
+        return "\"$v\""
+    }
+    return $v
+}
+proc aescans_csv_join { lst } {
+    set out {}
+    foreach v $lst { lappend out [aescans_csv_field $v] }
+    return [join $out ","]
+}
+proc aescans_ts_file {} { return [clock format [clock seconds] -format "%Y-%m-%d_%H-%M-%S"] }
+proc aescans_ts_row  {} { return [clock format [clock seconds] -format "%Y-%m-%d %H:%M:%S"] }
+
+# elapsed-time ticker : call inside per-pair / per-cycle loops so the Elapsed display
+# does not freeze during long instrument measurements
+proc aescans_rt_elapsed { w } {
+    global aescans_rt_t_start
+    if {[info exists aescans_rt_t_start] && [winfo exists $w.prog.elapsed]} {
+        $w.prog.elapsed configure -text "Elapsed: [expr {[clock seconds] - $aescans_rt_t_start}] s"
+    }
+    update
+}
+
+# event-processing sleep : keeps the Abort button live during hardware waits
+proc aescans_bt_msleep { ms } {
+    set ::aescans_bt_tick 0
+    after $ms {set ::aescans_bt_tick 1}
+    vwait ::aescans_bt_tick
+}
+
+# parse pva_link_mon multi-token reply by keyword (never by position)
+proc aescans_bt_parse_link_stat { raw } {
+    set d [dict create state UNKNOWN speed NA polarity NA duplex NA gig_mode NA]
+    foreach tok $raw {
+        switch -exact -- $tok {
+            LINKED - UNLINKED - DISCONNECTED { dict set d state $tok }
+            10 - 100 - 1000                  { if {[dict get $d speed] eq "NA"} { dict set d speed $tok } }
+            MDI - MDI-X                      { dict set d polarity $tok }
+            FULL - HALF                      { dict set d duplex $tok }
+            MASTER - SLAVE                   { dict set d gig_mode $tok }
+        }
+    }
+    return $d
+}
+
+# parse pva_rx_pwr multi-line reply -> dict status p1..p4 avg (NA when absent)
+proc aescans_bt_parse_rx_power { raw } {
+    set d [dict create status UNKNOWN p1 NA p2 NA p3 NA p4 NA avg NA]
+    if {[regexp {Status:\s*(\S+)} $raw -> st]} { dict set d status $st }
+    foreach {key pat} {p1 Rx_Power_1 p2 Rx_Power_2 p3 Rx_Power_3 p4 Rx_Power_4 avg Rx_Power_Avg} {
+        if {[regexp "${pat}:\\s*(-?\\d+\\.?\\d*)" $raw -> v]} { dict set d $key $v }
+    }
+    return $d
+}
+
+# restore full auto-negotiation. pva_reset unsupported on this blade firmware -> pva_speed auto
+proc aescans_bt_phy_reset { port } {
+    if {![catch {pva_reset $port} rslt] && [string first "Not Supported" $rslt] < 0} { return $rslt }
+    if {![catch {pva_speed $port auto} rslt]} { return $rslt }
+    puts_log "WARNING: could not restore auto-negotiation ($rslt)"
+    return "SKIPPED"
+}
+
+# force a fixed speed/duplex, with fallback syntax chain
+proc aescans_bt_set_speed { port speed duplex } {
+    if {![catch {pva_speed $port $speed $duplex} rslt] && [string first "Not Supported" $rslt] < 0} { return $rslt }
+    if {![catch {pva_speed $port $speed duplex $duplex} rslt] && [string first "Not Supported" $rslt] < 0} { return $rslt }
+    if {![catch {pva_speed $port $speed} rslt]} {
+        puts_log "WARNING: duplex keyword rejected - fixed speed only ($rslt)"
+        return $rslt
+    }
+    error "pva_speed failed: $rslt"
+}
+
+# ---- Step : instrument connection check (also traps demo mode) ----
+proc aescans_bt_conncheck { w } {
+    global AESCANS_TEST_PORT aescans_bt_data
+    if {[catch {pva_link_mon $AESCANS_TEST_PORT stat} raw]} {
+        return [dict create status FAIL fails [list [list "PVA probe response" "command error: $raw" "instrument responds"]]]
+    }
+    if {[string first "Not Supported by PSA Test Blades" $raw] >= 0} {
+        return [dict create status FAIL fails [list [list "PVA probe response" "DEMO MODE reply" "pva_demo OFF + psa connect required"]]]
+    }
+    dict set aescans_bt_data conncheck OK
+    puts_log "INFO: BT conncheck OK : $raw"
+    return [dict create status PASS fails {}]
+}
+
+# ---- Step : link test - N cycles at fixed speed/duplex, gap between links, timed ----
+proc aescans_bt_link_test { w } {
+    global AESCANS_TEST_PORT AESCANS_BOARD_CRITERIA aescans_bt_data aescans_test_abort
+    set c [dict get $AESCANS_BOARD_CRITERIA link_test]
+    set cycles  [dict get $c cycles]
+    set speed   [dict get $c speed_mbps]
+    set duplex  [dict get $c duplex]
+    set gap     [dict get $c gap_ms]
+    set tmo     [dict get $c link_timeout_sec]
+    set max_t   [dict get $c max_link_time_ms]
+    set max_avg [dict get $c max_avg_link_ms]
+
+    if {[catch {aescans_bt_set_speed $AESCANS_TEST_PORT $speed $duplex} err]} {
+        return [dict create status FAIL fails [list [list "speed config" $err "pva_speed $speed $duplex accepted"]]]
+    }
+
+    set times {}
+    set passcnt 0
+    for {set i 1} {$i <= $cycles} {incr i} {
+        if {$aescans_test_abort} { return [dict create status ABORT fails {}] }
+        set t0 [clock milliseconds]
+        catch {pva_relink $AESCANS_TEST_PORT} rl
+        set linked [expr {[string first LINKED $rl] >= 0 && [string first UNLINKED $rl] < 0}]
+        # poll link monitor until deadline if relink reply did not confirm
+        set deadline [expr {$t0 + $tmo*1000}]
+        while {!$linked && [clock milliseconds] < $deadline} {
+            if {$aescans_test_abort} { return [dict create status ABORT fails {}] }
+            catch {pva_link_mon $AESCANS_TEST_PORT stat} raw
+            set st [aescans_bt_parse_link_stat $raw]
+            if {[dict get $st state] eq "LINKED"} { set linked 1 ; break }
+            aescans_bt_msleep 20
+        }
+        set el [expr {[clock milliseconds] - $t0}]
+        if {$linked} {
+            incr passcnt
+            lappend times $el
+            puts_log [format "INFO: BT link %2d/%d PASS %4d ms" $i $cycles $el]
+        } else {
+            lappend times FAIL
+            puts_log [format "INFO: BT link %2d/%d FAIL (no link in %d s)" $i $cycles $tmo]
+        }
+        aescans_bt_msleep $gap
+        aescans_rt_elapsed $w
+    }
+
+    # stats over successful links
+    set sum 0 ; set n 0 ; set tmax 0
+    foreach t $times {
+        if {$t ne "FAIL"} {
+            set sum [expr {$sum + $t}] ; incr n
+            if {$t > $tmax} { set tmax $t }
+        }
+    }
+    set avg [expr {$n > 0 ? double($sum)/$n : -1}]
+    set avg_s [expr {$n > 0 ? [format "%.1f" $avg] : "NA"}]
+
+    dict set aescans_bt_data link_times $times
+    dict set aescans_bt_data link_pass $passcnt
+    dict set aescans_bt_data link_avg_ms $avg_s
+    dict set aescans_bt_data link_max_ms $tmax
+    dict set aescans_bt_data link_speed_cfg $speed
+    dict set aescans_bt_data link_duplex_cfg $duplex
+
+    set fails {}
+    if {$passcnt < $cycles} {
+        lappend fails [list "links achieved" "$passcnt/$cycles" "all $cycles links achieved"]
+    }
+    if {$n > 0 && $tmax >= $max_t} {
+        lappend fails [list "worst link time" "$tmax ms" "< $max_t ms"]
+    }
+    if {$n > 0 && $avg >= $max_avg} {
+        lappend fails [list "average link time" "$avg_s ms" "< $max_avg ms"]
+    }
+    return [dict create status [expr {[llength $fails] ? "FAIL" : "PASS"}] fails $fails]
+}
+
+# ---- Step : SNR on configured pairs (link config must match live speed) ----
+proc aescans_bt_snr { w } {
+    global AESCANS_TEST_PORT AESCANS_BOARD_CRITERIA aescans_bt_data
+    set c [dict get $AESCANS_BOARD_CRITERIA snr]
+    set speed [dict get $AESCANS_BOARD_CRITERIA link_test speed_mbps]
+    set min_db [dict get $c min_snr_db]
+    set avg    [dict get $c avg]
+    set fails {}
+    foreach p [dict get $c pairs] {
+        if {[catch {pva_snr $AESCANS_TEST_PORT pair $p link $speed avg $avg stat} raw]} {
+            dict set aescans_bt_data snr_p$p NA
+            lappend fails [list "SNR pair $p" "command error" "> $min_db dB"]
+            continue
+        }
+        set vals [regexp -all -inline {\-?\d+\.?\d*} $raw]
+        if {[llength $vals] == 0} {
+            dict set aescans_bt_data snr_p$p NA
+            lappend fails [list "SNR pair $p" "no data" "> $min_db dB"]
+            continue
+        }
+        set snr [lindex $vals end]
+        dict set aescans_bt_data snr_p$p $snr
+        puts_log "INFO: BT SNR pair $p : $snr dB"
+        if {$snr <= $min_db} {
+            lappend fails [list "SNR pair $p" "$snr dB" "> $min_db dB"]
+        }
+        aescans_rt_elapsed $w
+    }
+    return [dict create status [expr {[llength $fails] ? "FAIL" : "PASS"}] fails $fails]
+}
+
+# ---- Step : PSD sweep on configured pairs + per-pair CSV + curve criteria ----
+proc aescans_bt_psd { w } {
+    global AESCANS_TEST_PORT AESCANS_BOARD_CRITERIA aescans_bt_data PVADATA_DIR
+    global aescans_serial_number
+    set c [dict get $AESCANS_BOARD_CRITERIA psd]
+    set speed  [dict get $AESCANS_BOARD_CRITERIA link_test speed_mbps]
+    set start  [dict get $c start_mhz]
+    set stop   [dict get $c stop_mhz]
+    set avg    [dict get $c avg]
+    set min_db [dict get $c min_psd_db]
+    set margin [dict get $c near_min_margin_db]
+    set nfreq  [dict get $c near_min_freq_mhz]
+    set serial [string trim $aescans_serial_number]
+    set ts [aescans_ts_file]
+    set fails {}
+
+    foreach p [dict get $c pairs] {
+        if {[catch {pva_psd $AESCANS_TEST_PORT pair $p link $speed start $start stop $stop avg $avg stat} raw]} {
+            dict set aescans_bt_data psd_min_p$p NA
+            dict set aescans_bt_data psd_file_p$p NA
+            lappend fails [list "PSD pair $p" "command error" "sweep $start-$stop MHz measured"]
+            continue
+        }
+        # anchor on the PSD: {...} block - leading slot/pair numbers poison naive parsing
+        if {![regexp {PSD:\s*\{([^\}]*)\}} $raw -> blk]} {
+            dict set aescans_bt_data psd_min_p$p NA
+            dict set aescans_bt_data psd_file_p$p NA
+            lappend fails [list "PSD pair $p" "no PSD data block" "33-point sweep returned"]
+            continue
+        }
+        set freqs {} ; set amps {}
+        foreach {f a} $blk {
+            if {$a eq ""} { break }
+            lappend freqs $f ; lappend amps $a
+        }
+        set npts [llength $amps]
+        if {$npts == 0} {
+            dict set aescans_bt_data psd_min_p$p NA
+            dict set aescans_bt_data psd_file_p$p NA
+            lappend fails [list "PSD pair $p" "0 points parsed" "33-point sweep returned"]
+            continue
+        }
+
+        # ---- per-pair CSV : <ts>_pva_psd_board_<serial>_pair_<p>.csv ----
+        set fname "${ts}_pva_psd_board_${serial}_pair_${p}.csv"
+        set fpath [file join $PVADATA_DIR $fname]
+        if {[catch {
+            set fh [open $fpath w]
+            puts $fh "freq_mhz,psd_db"
+            foreach f $freqs a $amps { puts $fh "$f,$a" }
+            close $fh
+        } werr]} {
+            lappend fails [list "PSD pair $p CSV" "write error: $werr" "file written to pvadata"]
+            set fname NA
+        } else {
+            puts_log "INFO: BT PSD pair $p data written : $fpath ($npts points)"
+        }
+        dict set aescans_bt_data psd_file_p$p $fname
+
+        # ---- criteria ----
+        # global minimum + its frequency
+        set vmin [lindex $amps 0] ; set fmin [lindex $freqs 0]
+        set vmax [lindex $amps 0] ; set imax 0
+        for {set i 0} {$i < $npts} {incr i} {
+            set a [lindex $amps $i]
+            if {$a < $vmin} { set vmin $a ; set fmin [lindex $freqs $i] }
+            if {$a > $vmax} { set vmax $a ; set imax $i }
+        }
+        dict set aescans_bt_data psd_min_p$p $vmin
+        dict set aescans_bt_data psd_min_freq_p$p $fmin
+        puts_log "INFO: BT PSD pair $p : min $vmin dB @ $fmin MHz, peak $vmax dB @ idx $imax"
+
+        # minimum PSD threshold (parameterized min_psd_db)
+        if {$vmin <= $min_db} {
+            lappend fails [list "PSD pair $p minimum" "$vmin dB @ $fmin MHz" "> $min_db dB"]
+        }
+        # no near-minimum values at or below near_min_freq_mhz (parameterized margin + freq) :
+        #  1) the curve minimum itself must sit above near_min_freq_mhz (roll-off at high end)
+        #  2) margin sweep applies only when the curve swings more than the margin, otherwise
+        #     every point is trivially "near" the minimum and the test is meaningless
+        # position-of-minimum rules apply only when the curve has a real drop : when the
+        # total swing is within the margin the curve is flat and the min location is noise
+        if {($vmax - $vmin) > $margin} {
+            if {$fmin <= $nfreq} {
+                lappend fails [list "PSD pair $p minimum location" "$vmin dB @ $fmin MHz" "minimum above $nfreq MHz"]
+            }
+            set bad_f {}
+            for {set i 0} {$i < $npts} {incr i} {
+                set a [lindex $amps $i] ; set f [lindex $freqs $i]
+                if {$f <= $nfreq && $a <= ($vmin + $margin)} { lappend bad_f $f }
+            }
+            if {[llength $bad_f]} {
+                lappend fails [list "PSD pair $p near-minimum" "within $margin dB of min at [lindex $bad_f 0] MHz" "none at <= $nfreq MHz"]
+            }
+        }
+        # NOTE: no curve-shape requirement. The curve does not need to rise or roll off -
+        # the criteria are purely: minimum > min_psd_db, and no drop to a near-minimum at
+        # frequencies at or below near_min_freq_mhz (the bandwidth roll-off frequency).
+        aescans_rt_elapsed $w
+    }
+    return [dict create status [expr {[llength $fails] ? "FAIL" : "PASS"}] fails $fails]
+}
+
+# ---- Step : Rx Power on configured pairs ----
+# At 100BaseTX the PVA receives on a single pair; toggle polarity MDI/MDI-X to land on
+# each of pairs 2 and 3, relink, measure, and take whichever Rx_Power_N the reply carries.
+proc aescans_bt_rxpwr { w } {
+    global AESCANS_TEST_PORT AESCANS_BOARD_CRITERIA aescans_bt_data aescans_test_abort
+    set c [dict get $AESCANS_BOARD_CRITERIA rx_power]
+    set min_db [dict get $c min_rx_db]
+    set want [dict get $c pairs]
+    set got [dict create]
+    set fails {}
+
+    set tmo [dict get $AESCANS_BOARD_CRITERIA link_test link_timeout_sec]
+    foreach pol {mdi mdi-x} {
+        if {$aescans_test_abort} { return [dict create status ABORT fails {}] }
+        catch {pva_polarity $AESCANS_TEST_PORT $pol} perr
+        puts_log "DEBUG: BT rx_pwr polarity $pol reply : $perr"
+        catch {pva_relink $AESCANS_TEST_PORT} rl
+        # poll until LINKED at the new polarity - a fixed sleep can read UNLINKED and lose the pair
+        set linked 0
+        set deadline [expr {[clock milliseconds] + $tmo*1000}]
+        while {[clock milliseconds] < $deadline} {
+            if {$aescans_test_abort} { return [dict create status ABORT fails {}] }
+            catch {pva_link_mon $AESCANS_TEST_PORT stat} lm
+            if {[dict get [aescans_bt_parse_link_stat $lm] state] eq "LINKED"} { set linked 1 ; break }
+            aescans_bt_msleep 50
+        }
+        if {!$linked} {
+            puts_log "WARNING: BT rx_pwr no link at polarity $pol within $tmo s"
+            continue
+        }
+        aescans_bt_msleep 150
+        if {[catch {pva_rx_pwr $AESCANS_TEST_PORT stat} raw]} {
+            puts_log "WARNING: BT rx_pwr command error at polarity $pol : $raw"
+            continue
+        }
+        puts_log "DEBUG: BT rx_pwr raw at polarity $pol : $raw"
+        set d [aescans_bt_parse_rx_power $raw]
+        foreach p $want {
+            set v [dict get $d p$p]
+            if {$v ne "NA" && ![dict exists $got $p]} {
+                dict set got $p $v
+                puts_log "INFO: BT Rx power pair $p ($pol) : $v dB"
+            }
+        }
+        aescans_rt_elapsed $w
+    }
+    catch {pva_polarity $AESCANS_TEST_PORT auto}
+
+    foreach p $want {
+        if {[dict exists $got $p]} {
+            set v [dict get $got $p]
+            dict set aescans_bt_data rx_p$p $v
+            if {$v <= $min_db} {
+                lappend fails [list "Rx power pair $p" "$v dB" "> $min_db dB"]
+            }
+        } else {
+            dict set aescans_bt_data rx_p$p NA
+            lappend fails [list "Rx power pair $p" "no measurement" "> $min_db dB"]
+        }
+    }
+    return [dict create status [expr {[llength $fails] ? "FAIL" : "PASS"}] fails $fails]
+}
+
+# ---- Step : evaluate + store the results CSV ----
+# <ts>_pva_sifos_board_<serial>_<PASS|FAIL>.csv  in PVADATA_DIR (../pvadata)
+# Columns follow the Boards tab of EtherCAT_Sifos_Tests_Result_Spreadsheet.xlsx (flattened).
+proc aescans_bt_store { w } {
+    global aescans_bt_data aescans_bt_fail_count PVADATA_DIR AESCANS_TEST_PORT
+    global aescans_part_number aescans_serial_number AESCANS_BOARD_CRITERIA
+    set serial [string trim $aescans_serial_number]
+    set overall [expr {$aescans_bt_fail_count == 0 ? "PASS" : "FAIL"}]
+    set ts [aescans_ts_file]
+    set fname "${ts}_pva_sifos_board_${serial}_${overall}.csv"
+    set fpath [file join $PVADATA_DIR $fname]
+
+    set lc [dict get $AESCANS_BOARD_CRITERIA link_test]
+    set cycles [dict get $lc cycles]
+
+    set hdr [list record_ts part_number serial_number test_port link_speed_cfg duplex_cfg \
+        links_attempted links_passed]
+    for {set i 1} {$i <= $cycles} {incr i} { lappend hdr "link_time_${i}_ms" }
+    lappend hdr avg_link_time_ms max_link_time_ms snr_pair2_db snr_pair3_db \
+        psd_min_pair2_db psd_min_freq_pair2_mhz psd_file_pair2 \
+        psd_min_pair3_db psd_min_freq_pair3_mhz psd_file_pair3 \
+        rx_pwr_pair2_db rx_pwr_pair3_db fail_count overall_result
+
+    set row [list [aescans_ts_row] [string trim $aescans_part_number] $serial \
+        $AESCANS_TEST_PORT [_bt link_speed_cfg] [_bt link_duplex_cfg] \
+        $cycles [_bt link_pass]]
+    set times [_bt link_times]
+    for {set i 0} {$i < $cycles} {incr i} {
+        lappend row [expr {$times ne "NA" && $i < [llength $times] ? [lindex $times $i] : "NA"}]
+    }
+    lappend row [_bt link_avg_ms] [_bt link_max_ms] [_bt snr_p2] [_bt snr_p3] \
+        [_bt psd_min_p2] [_bt psd_min_freq_p2] [_bt psd_file_p2] \
+        [_bt psd_min_p3] [_bt psd_min_freq_p3] [_bt psd_file_p3] \
+        [_bt rx_p2] [_bt rx_p3] $aescans_bt_fail_count $overall
+
+    if {[catch {
+        file mkdir $PVADATA_DIR
+        set fh [open $fpath w]
+        puts $fh [aescans_csv_join $hdr]
+        puts $fh [aescans_csv_join $row]
+        close $fh
+    } werr]} {
+        return [dict create status FAIL fails [list [list "results CSV" "write error: $werr" "file written to pvadata"]]]
+    }
+    puts_log "INFO: BT results written : $fpath ($overall)"
+    dict set aescans_bt_data results_file $fname
+    return [dict create status PASS fails {}]
+}
+
+# split one CSV line honoring RFC-4180 quoting (our writer quotes fields like "1,1")
+proc aescans_csv_split { line } {
+    set out {}
+    set field ""
+    set inq 0
+    set n [string length $line]
+    for {set i 0} {$i < $n} {incr i} {
+        set ch [string index $line $i]
+        if {$inq} {
+            if {$ch eq "\""} {
+                if {[string index $line [expr {$i+1}]] eq "\""} { append field "\"" ; incr i } else { set inq 0 }
+            } else { append field $ch }
+        } else {
+            if {$ch eq "\""} { set inq 1 } elseif {$ch eq ","} { lappend out $field ; set field "" } else { append field $ch }
+        }
+    }
+    lappend out $field
+    return $out
+}
+
+# -----------------------------------------------------------------------------------------------
+# Name : aescans_show_psd_plot
+# Description : plot the PSD curves from the last test run on a Tk canvas, with the PASS
+#               criteria drawn in : min PSD threshold (red dashed) and the near-minimum
+#               frequency bound (green dotted). Reads the per-pair CSVs recorded in
+#               aescans_bt_data (psd_file_pN) from the pvadata directory.
+# Parmmeters : none
+# Returns : none
+# -----------------------------------------------------------------------------------------------
+proc aescans_show_psd_plot {} {
+    global aescans_bt_data PVADATA_DIR AESCANS_CABLE_CRITERIA
+    set pcolors [dict create 1 "#1B62A8" 2 "#E08A1E" 3 "#1E8A3C" 4 "#C22020"]
+    # collect the per-pair CSVs from the last run
+    set curves {}
+    foreach p {1 2 3 4} {
+        if {[info exists aescans_bt_data] && [dict exists $aescans_bt_data psd_file_p$p]} {
+            set fn [dict get $aescans_bt_data psd_file_p$p]
+            if {$fn ne "NA"} {
+                set fp [file join $PVADATA_DIR $fn]
+                if {[file exists $fp]} { lappend curves [list $p $fp] }
+            }
+        }
+    }
+    if {![llength $curves]} {
+        tk_messageBox -type ok -icon info -title "PSD Plot" \
+            -message "No PSD data files from the last run." \
+            -detail "Run a board or cable test first (simulation runs do not store PSD data)."
+        return
+    }
+    # criteria lines (board and cable currently share these values)
+    set min_db [dict get $AESCANS_CABLE_CRITERIA psd min_psd_db]
+    set nfreq  [dict get $AESCANS_CABLE_CRITERIA psd near_min_freq_mhz]
+
+    # read all curves, find data extents
+    set data {}
+    set ymin $min_db ; set ymax 0.0
+    foreach cv $curves {
+        set p [lindex $cv 0] ; set fp [lindex $cv 1]
+        set pts {}
+        if {[catch {
+            set fh [open $fp r]
+            gets $fh ;# header
+            while {[gets $fh line] >= 0} {
+                set parts [split $line ","]
+                if {[llength $parts] == 2} {
+                    lappend pts [lindex $parts 0] [lindex $parts 1]
+                    set a [lindex $parts 1]
+                    if {$a < $ymin} { set ymin $a }
+                    if {$a > $ymax} { set ymax $a }
+                }
+            }
+            close $fh
+        } rerr]} { continue }
+        if {[llength $pts]} { lappend data [list $p $pts] }
+    }
+    set ymin [expr {floor($ymin) - 1}]
+    set ymax [expr {ceil($ymax) + 1}]
+
+    set pw .aescans_psdplot
+    catch {destroy $pw}
+    toplevel $pw
+    wm title $pw "PSD Plot - pairs [join [lmap c $curves {lindex $c 0}] {, }]"
+    wm geometry $pw "860x600+100+60"
+    catch {font delete pfont1}; font create pfont1 -family Verdana -size 10
+    catch {font delete pfont2}; font create pfont2 -family Verdana -size 12 -weight bold
+
+    set CW 840 ; set CH 520
+    set ML 60 ; set MR 20 ; set MT 30 ; set MB 45
+    canvas $pw.c -width $CW -height $CH -bg white
+    pack $pw.c -padx 8 -pady 6
+    set x0 $ML ; set x1 [expr {$CW - $MR}]
+    set y0 [expr {$CH - $MB}] ; set y1 $MT
+    set fmax 100.0
+    proc _px { f x0 x1 fmax } { return [expr {$x0 + ($x1-$x0) * $f / $fmax}] }
+    proc _py { a y0 y1 ymin ymax } { return [expr {$y0 - ($y0-$y1) * ($a - $ymin) / ($ymax - $ymin)}] }
+
+    # grid + axes
+    for {set f 0} {$f <= 100} {incr f 10} {
+        set X [_px $f $x0 $x1 $fmax]
+        $pw.c create line $X $y0 $X $y1 -fill gray88
+        $pw.c create text $X [expr {$y0+14}] -text $f -font pfont1
+    }
+    for {set a [expr {int($ymin)}]} {$a <= $ymax} {incr a} {
+        set Y [_py $a $y0 $y1 $ymin $ymax]
+        $pw.c create line $x0 $Y $x1 $Y -fill gray88
+        $pw.c create text [expr {$x0-22}] $Y -text $a -font pfont1
+    }
+    $pw.c create rectangle $x0 $y1 $x1 $y0 -outline gray40
+    $pw.c create text [expr {($x0+$x1)/2}] [expr {$y0+32}] -text "Frequency (MHz)" -font pfont1
+    $pw.c create text 16 [expr {($y0+$y1)/2}] -text "PSD\n(dB)" -font pfont1 -justify center
+
+    # criteria : min PSD (red dashed) + near-min frequency bound (green dotted)
+    set Ymin [_py $min_db $y0 $y1 $ymin $ymax]
+    $pw.c create line $x0 $Ymin $x1 $Ymin -fill "#C22020" -dash {8 4} -width 2
+    $pw.c create text [expr {$x0+90}] [expr {$Ymin-9}] -text "min PSD > $min_db dB" -fill "#C22020" -font pfont1
+    set Xnf [_px $nfreq $x0 $x1 $fmax]
+    $pw.c create line $Xnf $y0 $Xnf $y1 -fill "#1E8A3C" -dash {2 4} -width 2
+    $pw.c create text [expr {$Xnf-2}] [expr {$y1+10}] -text "$nfreq MHz" -fill "#1E8A3C" -font pfont1 -anchor e
+
+    # curves + legend
+    set ly $y1
+    foreach d $data {
+        set p [lindex $d 0] ; set pts [lindex $d 1]
+        set col [dict get $pcolors $p]
+        set coords {}
+        set vmin 999 ; set fmin 0
+        foreach {f a} $pts {
+            lappend coords [_px $f $x0 $x1 $fmax] [_py $a $y0 $y1 $ymin $ymax]
+            if {$a < $vmin} { set vmin $a ; set fmin $f }
+        }
+        $pw.c create line $coords -fill $col -width 2
+        foreach {f a} $pts {
+            set X [_px $f $x0 $x1 $fmax] ; set Y [_py $a $y0 $y1 $ymin $ymax]
+            $pw.c create oval [expr {$X-2}] [expr {$Y-2}] [expr {$X+2}] [expr {$Y+2}] -fill $col -outline $col
+        }
+        $pw.c create text [expr {$x1-150}] [expr {$ly+12}] -anchor w -font pfont1 -fill $col \
+            -text "Pair $p   min $vmin dB @ [format %.0f $fmin] MHz"
+        incr ly 16
+    }
+
+    button $pw.close -text "Close" -command [list destroy $pw] -height 1 -width 10 -font pfont2
+    pack $pw.close -pady 6
+}
+
+# -----------------------------------------------------------------------------------------------
+# Name : aescans_show_results
+# Description : report viewer for the stored pva_sifos results CSV. Uses the file written by
+#               the just-finished run when available, otherwise the newest pva_sifos CSV in
+#               pvadata. Shows field : value pairs (transposed - the row is 30+ columns wide).
+# Parmmeters : none
+# Returns : none
+# -----------------------------------------------------------------------------------------------
+proc aescans_show_results {} {
+    global aescans_bt_data PVADATA_DIR
+    set fpath ""
+    if {[info exists aescans_bt_data] && [dict exists $aescans_bt_data results_file]} {
+        set fpath [file join $PVADATA_DIR [dict get $aescans_bt_data results_file]]
+    }
+    if {$fpath eq "" || ![file exists $fpath]} {
+        set candidates [lsort [glob -nocomplain -directory $PVADATA_DIR *_pva_sifos_*.csv]]
+        if {[llength $candidates]} { set fpath [lindex $candidates end] }
+    }
+    if {$fpath eq "" || ![file exists $fpath]} {
+        tk_messageBox -type ok -icon info -title "Test Results" \
+            -message "No stored test results found." \
+            -detail "No *_pva_sifos_*.csv files in $PVADATA_DIR (simulation runs do not store results)."
+        return
+    }
+    if {[catch {
+        set fh [open $fpath r]
+        set hdr_line [gets $fh]
+        set row_line [gets $fh]
+        close $fh
+    } err]} {
+        tk_messageBox -type ok -icon warning -title "Test Results" -message "Cannot read results file." -detail $err
+        return
+    }
+    set hdr [aescans_csv_split $hdr_line]
+    set row [aescans_csv_split $row_line]
+
+    set rw .aescans_results
+    catch {destroy $rw}
+    toplevel $rw
+    wm title $rw "Test Results - [file tail $fpath]"
+    wm geometry $rw "720x640+120+40"
+    catch {font delete rfont1}; font create rfont1 -family Courier -size 11
+    catch {font delete rfont2}; font create rfont2 -family Verdana -size 12 -weight bold
+    label $rw.title -text "[file tail $fpath]" -font rfont2 -bg gray88 -relief ridge -borderwidth 1 -pady 6
+    pack $rw.title -fill x -padx 8 -pady 6
+    frame $rw.body
+    pack $rw.body -fill both -expand 1 -padx 8
+    text $rw.body.t -font rfont1 -wrap none -yscrollcommand [list $rw.body.sb set]
+    scrollbar $rw.body.sb -orient vertical -command [list $rw.body.t yview]
+    pack $rw.body.sb -side right -fill y
+    pack $rw.body.t -side left -fill both -expand 1
+    foreach h $hdr v $row {
+        if {$h eq ""} { continue }
+        $rw.body.t insert end [format "%-26s : %s\n" $h $v]
+    }
+    # highlight the overall result line
+    set idx [lsearch -exact $hdr overall_result]
+    if {$idx >= 0} {
+        set res [lindex $row $idx]
+        $rw.body.t tag configure resline -font rfont1 -foreground [expr {$res eq "PASS" ? "#1E8A3C" : "#C22020"}]
+        $rw.body.t tag add resline "end - 2 lines" "end - 1 lines"
+    }
+    $rw.body.t configure -state disabled
+    frame $rw.btns
+    pack $rw.btns -pady 8
+    button $rw.btns.plot -text "PSD Plot" -command aescans_show_psd_plot -height 1 -width 12 -font rfont2
+    button $rw.btns.close -text "Close" -command [list destroy $rw] -height 1 -width 10 -font rfont2
+    pack $rw.btns.plot -side left -padx 12
+    pack $rw.btns.close -side left -padx 12
+}
+
+#----------------------------------------------------------------------------------------------
+puts_log "DEBUG: cable test engine (real instrument) procedures"
+# ================================================================================================
+# STEP 4 REAL CABLE TEST ENGINE (SIMULATE 0)
+# ------------------------------------------------------------------------------------------------
+# Link partner : Gbps Ethernet switch. All link cycles auto-negotiate and are expected to land
+# at 1000BaseT (expected_speed criteria). Signal measurements run at 1000BaseT on all 4 pairs.
+# Echo / Crosstalk require the stored port calibrations (pva_show_cal <chassis-ip> to verify).
+# PASS criteria come from AESCANS_CABLE_CRITERIA (cable_test_criteria.tcl).
+# Shares helpers, aescans_bt_data and the Results viewer with the board engine.
+# ================================================================================================
+
+# ---- Step : link test - N auto-negotiated cycles, record speed + time per cycle ----
+proc aescans_ct_link_test { w } {
+    global AESCANS_TEST_PORT AESCANS_CABLE_CRITERIA aescans_bt_data aescans_test_abort
+    set c [dict get $AESCANS_CABLE_CRITERIA link_test]
+    set cycles  [dict get $c cycles]
+    set gap     [dict get $c gap_ms]
+    set tmo     [dict get $c link_timeout_sec]
+    set exp_spd [dict get $c expected_speed]
+    set max_t   [dict get $c max_link_time_ms]
+    set max_avg [dict get $c max_avg_link_ms]
+
+    # full auto-negotiation (pva_reset falls back to pva_speed auto)
+    aescans_bt_phy_reset $AESCANS_TEST_PORT
+
+    set times {}
+    set speeds {}
+    set passcnt 0
+    set wrong_speed 0
+    for {set i 1} {$i <= $cycles} {incr i} {
+        if {$aescans_test_abort} { return [dict create status ABORT fails {}] }
+        set t0 [clock milliseconds]
+        catch {pva_relink $AESCANS_TEST_PORT} rl
+        set linked [expr {[string first LINKED $rl] >= 0 && [string first UNLINKED $rl] < 0}]
+        set spd NA
+        set deadline [expr {$t0 + $tmo*1000}]
+        while {[clock milliseconds] < $deadline} {
+            if {$aescans_test_abort} { return [dict create status ABORT fails {}] }
+            catch {pva_link_mon $AESCANS_TEST_PORT stat} raw
+            set st [aescans_bt_parse_link_stat $raw]
+            if {[dict get $st state] eq "LINKED"} {
+                set linked 1
+                set spd [dict get $st speed]
+                break
+            }
+            aescans_bt_msleep 20
+        }
+        set el [expr {[clock milliseconds] - $t0}]
+        if {$linked} {
+            incr passcnt
+            lappend times $el
+            lappend speeds $spd
+            if {$spd ne $exp_spd} { incr wrong_speed }
+            puts_log [format "INFO: CT link %2d/%d PASS speed=%-4s %4d ms" $i $cycles $spd $el]
+        } else {
+            lappend times FAIL
+            lappend speeds FAIL
+            puts_log [format "INFO: CT link %2d/%d FAIL (no link in %d s)" $i $cycles $tmo]
+        }
+        aescans_bt_msleep $gap
+        aescans_rt_elapsed $w
+    }
+
+    set sum 0 ; set n 0 ; set tmax 0
+    foreach t $times {
+        if {$t ne "FAIL"} {
+            set sum [expr {$sum + $t}] ; incr n
+            if {$t > $tmax} { set tmax $t }
+        }
+    }
+    set avg [expr {$n > 0 ? double($sum)/$n : -1}]
+    set avg_s [expr {$n > 0 ? [format "%.1f" $avg] : "NA"}]
+
+    dict set aescans_bt_data link_times $times
+    dict set aescans_bt_data link_speeds $speeds
+    dict set aescans_bt_data link_pass $passcnt
+    dict set aescans_bt_data link_avg_ms $avg_s
+    dict set aescans_bt_data link_max_ms $tmax
+    dict set aescans_bt_data link_speed_cfg auto
+    dict set aescans_bt_data link_duplex_cfg auto
+
+    set fails {}
+    if {$passcnt < $cycles} {
+        lappend fails [list "links achieved" "$passcnt/$cycles" "all $cycles links achieved"]
+    }
+    if {$wrong_speed > 0} {
+        lappend fails [list "negotiated speed" "$wrong_speed link(s) not at $exp_spd" "all links at ${exp_spd}BaseT"]
+    }
+    if {$n > 0 && $tmax >= $max_t} {
+        lappend fails [list "worst link time" "$tmax ms" "< $max_t ms"]
+    }
+    if {$n > 0 && $avg >= $max_avg} {
+        lappend fails [list "average link time" "$avg_s ms" "< $max_avg ms"]
+    }
+    return [dict create status [expr {[llength $fails] ? "FAIL" : "PASS"}] fails $fails]
+}
+
+# ---- Step : SNR on all pairs at 1000BaseT ----
+proc aescans_ct_snr { w } {
+    global AESCANS_TEST_PORT AESCANS_CABLE_CRITERIA aescans_bt_data
+    set c [dict get $AESCANS_CABLE_CRITERIA snr]
+    set speed [dict get $AESCANS_CABLE_CRITERIA link_test expected_speed]
+    set min_db [dict get $c min_snr_db]
+    set avg    [dict get $c avg]
+    set fails {}
+    foreach p [dict get $c pairs] {
+        if {[catch {pva_snr $AESCANS_TEST_PORT pair $p link $speed avg $avg stat} raw]} {
+            dict set aescans_bt_data snr_p$p NA
+            lappend fails [list "SNR pair $p" "command error" "> $min_db dB"]
+            continue
+        }
+        set vals [regexp -all -inline {\-?\d+\.?\d*} $raw]
+        if {[llength $vals] == 0} {
+            dict set aescans_bt_data snr_p$p NA
+            lappend fails [list "SNR pair $p" "no data" "> $min_db dB"]
+            continue
+        }
+        set snr [lindex $vals end]
+        dict set aescans_bt_data snr_p$p $snr
+        puts_log "INFO: CT SNR pair $p : $snr dB"
+        if {$snr <= $min_db} {
+            lappend fails [list "SNR pair $p" "$snr dB" "> $min_db dB"]
+        }
+        aescans_rt_elapsed $w
+    }
+    return [dict create status [expr {[llength $fails] ? "FAIL" : "PASS"}] fails $fails]
+}
+
+# ---- Step : PSD sweep on all pairs at 1000BaseT + per-pair CSV ----
+proc aescans_ct_psd { w } {
+    global AESCANS_TEST_PORT AESCANS_CABLE_CRITERIA aescans_bt_data PVADATA_DIR
+    global aescans_cable_id
+    set c [dict get $AESCANS_CABLE_CRITERIA psd]
+    set speed  [dict get $AESCANS_CABLE_CRITERIA link_test expected_speed]
+    set start  [dict get $c start_mhz]
+    set stop   [dict get $c stop_mhz]
+    set avg    [dict get $c avg]
+    set min_db [dict get $c min_psd_db]
+    set margin [dict get $c near_min_margin_db]
+    set nfreq  [dict get $c near_min_freq_mhz]
+    set serial [string trim $aescans_cable_id]
+    set ts [aescans_ts_file]
+    set fails {}
+
+    foreach p [dict get $c pairs] {
+        if {[catch {pva_psd $AESCANS_TEST_PORT pair $p link $speed start $start stop $stop avg $avg stat} raw]} {
+            dict set aescans_bt_data psd_min_p$p NA
+            dict set aescans_bt_data psd_file_p$p NA
+            lappend fails [list "PSD pair $p" "command error" "sweep $start-$stop MHz measured"]
+            continue
+        }
+        if {![regexp {PSD:\s*\{([^\}]*)\}} $raw -> blk]} {
+            dict set aescans_bt_data psd_min_p$p NA
+            dict set aescans_bt_data psd_file_p$p NA
+            lappend fails [list "PSD pair $p" "no PSD data block" "33-point sweep returned"]
+            continue
+        }
+        set freqs {} ; set amps {}
+        foreach {f a} $blk {
+            if {$a eq ""} { break }
+            lappend freqs $f ; lappend amps $a
+        }
+        set npts [llength $amps]
+        if {$npts == 0} {
+            dict set aescans_bt_data psd_min_p$p NA
+            dict set aescans_bt_data psd_file_p$p NA
+            lappend fails [list "PSD pair $p" "0 points parsed" "33-point sweep returned"]
+            continue
+        }
+
+        set fname "${ts}_pva_psd_cable_${serial}_pair_${p}.csv"
+        set fpath [file join $PVADATA_DIR $fname]
+        puts_log "DEBUG: CT PSD pair $p writing $fpath"
+        if {[catch {
+            file mkdir $PVADATA_DIR
+            set fh [open $fpath w]
+            puts $fh "freq_mhz,psd_db"
+            foreach f $freqs a $amps { puts $fh "$f,$a" }
+            close $fh
+        } werr]} {
+            lappend fails [list "PSD pair $p CSV" "write error: $werr" "file written to pvadata"]
+            set fname NA
+        } else {
+            puts_log "INFO: CT PSD pair $p data written : $fpath ($npts points)"
+        }
+        dict set aescans_bt_data psd_file_p$p $fname
+
+        set vmin [lindex $amps 0] ; set fmin [lindex $freqs 0]
+        set vmax [lindex $amps 0]
+        for {set i 0} {$i < $npts} {incr i} {
+            set a [lindex $amps $i]
+            if {$a < $vmin} { set vmin $a ; set fmin [lindex $freqs $i] }
+            if {$a > $vmax} { set vmax $a }
+        }
+        dict set aescans_bt_data psd_min_p$p $vmin
+        dict set aescans_bt_data psd_min_freq_p$p $fmin
+        puts_log "INFO: CT PSD pair $p : min $vmin dB @ $fmin MHz"
+
+        if {$vmin <= $min_db} {
+            lappend fails [list "PSD pair $p minimum" "$vmin dB @ $fmin MHz" "> $min_db dB"]
+        }
+        # position-of-minimum rules apply only when the curve has a real drop : when the
+        # total swing is within the margin the curve is flat and the min location is noise
+        if {($vmax - $vmin) > $margin} {
+            if {$fmin <= $nfreq} {
+                lappend fails [list "PSD pair $p minimum location" "$vmin dB @ $fmin MHz" "minimum above $nfreq MHz"]
+            }
+            set bad_f {}
+            for {set i 0} {$i < $npts} {incr i} {
+                set a [lindex $amps $i] ; set f [lindex $freqs $i]
+                if {$f <= $nfreq && $a <= ($vmin + $margin)} { lappend bad_f $f }
+            }
+            if {[llength $bad_f]} {
+                lappend fails [list "PSD pair $p near-minimum" "within $margin dB of min at [lindex $bad_f 0] MHz" "none at <= $nfreq MHz"]
+            }
+        }
+        aescans_rt_elapsed $w
+    }
+    return [dict create status [expr {[llength $fails] ? "FAIL" : "PASS"}] fails $fails]
+}
+
+# ---- Step : Echo (return loss) on all pairs - 1000BaseT only, requires stored echo cal ----
+proc aescans_ct_echo { w } {
+    global AESCANS_TEST_PORT AESCANS_CABLE_CRITERIA aescans_bt_data
+    set c [dict get $AESCANS_CABLE_CRITERIA echo]
+    set max_db [dict get $c max_echo_db]
+    set avg    [dict get $c avg]
+    set fails {}
+    foreach p [dict get $c pairs] {
+        if {[catch {pva_echo $AESCANS_TEST_PORT pair $p avg $avg stat} raw]} {
+            dict set aescans_bt_data echo_p$p NA
+            lappend fails [list "Echo pair $p" "command error: $raw" "< $max_db dB"]
+            continue
+        }
+        set vals [regexp -all -inline {\-?\d+\.?\d*} $raw]
+        if {[llength $vals] == 0} {
+            dict set aescans_bt_data echo_p$p NA
+            lappend fails [list "Echo pair $p" "no data" "< $max_db dB"]
+            continue
+        }
+        set echo [lindex $vals end]
+        dict set aescans_bt_data echo_p$p $echo
+        puts_log "INFO: CT Echo pair $p : $echo dB"
+        if {$echo >= $max_db} {
+            lappend fails [list "Echo pair $p" "$echo dB" "< $max_db dB"]
+        }
+        aescans_rt_elapsed $w
+    }
+    return [dict create status [expr {[llength $fails] ? "FAIL" : "PASS"}] fails $fails]
+}
+
+# ---- Step : Crosstalk - TIA pair groups per pva_xtalk usage ----
+# pva_xtalk <slot,port> pairs <pgrp> avg <n> stat ; pgrp = 12|13|14|23|24|34
+proc aescans_ct_xtalk { w } {
+    global AESCANS_TEST_PORT AESCANS_CABLE_CRITERIA aescans_bt_data aescans_test_abort
+    set c [dict get $AESCANS_CABLE_CRITERIA xtalk]
+    set max_db [dict get $c max_xtalk_db]
+    set avg    [dict get $c avg]
+    set fails {}
+    foreach g [dict get $c pair_groups] {
+        if {$aescans_test_abort} { return [dict create status ABORT fails {}] }
+        if {[catch {pva_xtalk $AESCANS_TEST_PORT pairs $g avg $avg stat} raw]} {
+            dict set aescans_bt_data xtalk_pg$g NA
+            lappend fails [list "Crosstalk pairs $g" "command error: $raw" "< $max_db dB"]
+            continue
+        }
+        puts_log "DEBUG: CT xtalk pairs $g raw : $raw"
+        set vals [regexp -all -inline {\-?\d+\.?\d*} $raw]
+        if {[llength $vals] == 0} {
+            dict set aescans_bt_data xtalk_pg$g NA
+            lappend fails [list "Crosstalk pairs $g" "no data" "< $max_db dB"]
+            continue
+        }
+        set xt [lindex $vals end]
+        dict set aescans_bt_data xtalk_pg$g $xt
+        puts_log "INFO: CT Crosstalk pairs $g : $xt dB"
+        if {$xt >= $max_db} {
+            lappend fails [list "Crosstalk pairs $g" "$xt dB" "< $max_db dB"]
+        }
+        aescans_rt_elapsed $w
+    }
+    return [dict create status [expr {[llength $fails] ? "FAIL" : "PASS"}] fails $fails]
+}
+
+# ---- Step : Pair Skew - per PVA-3000 Reference Manual p.81 ----
+# pva_skew <port> stat -> READY + Pair_1_Skew..Pair_4_Skew | LINK_DROP | UNLINKED | DISCONNECTED
+# Immediate triggered, no configuration. 1000BaseT only. Values are relative : one pair reads 0.
+proc aescans_ct_skew { w } {
+    global AESCANS_TEST_PORT AESCANS_CABLE_CRITERIA aescans_bt_data
+    set c [dict get $AESCANS_CABLE_CRITERIA skew]
+    set max_ns [dict get $c max_skew_ns]
+    if {[catch {pva_skew $AESCANS_TEST_PORT stat} raw]} {
+        set fails {}
+        foreach p [dict get $c pairs] {
+            dict set aescans_bt_data skew_p$p NA
+            lappend fails [list "Skew pair $p" "command error: $raw" "<= $max_ns ns"]
+        }
+        return [dict create status FAIL fails $fails]
+    }
+    puts_log "DEBUG: CT skew raw : $raw"
+    foreach bad {LINK_DROP UNLINKED DISCONNECTED} {
+        if {[string first $bad $raw] >= 0} {
+            set fails {}
+            foreach p [dict get $c pairs] {
+                dict set aescans_bt_data skew_p$p NA
+                lappend fails [list "Skew pair $p" $bad "1000BaseT link + <= $max_ns ns"]
+            }
+            return [dict create status FAIL fails $fails]
+        }
+    }
+    set fails {}
+    foreach p [dict get $c pairs] {
+        set v NA
+        # labeled per-pair value : Pair_N_Skew: x   (positional last-4 numerics as fallback)
+        if {[regexp "Pair\[_ \]?${p}\[_ \]?Skew\\s*\[:=\]?\\s*(-?\\d+\\.?\\d*)" $raw -> sv]} {
+            set v $sv
+        } else {
+            set vals [regexp -all -inline {\-?\d+\.?\d*} $raw]
+            if {[llength $vals] >= 4} {
+                set v [lindex $vals end-[expr {4 - $p}]]
+            }
+        }
+        dict set aescans_bt_data skew_p$p $v
+        if {$v eq "NA"} {
+            lappend fails [list "Skew pair $p" "no measurement" "<= $max_ns ns"]
+        } else {
+            puts_log "INFO: CT Skew pair $p : $v ns"
+            if {$v > $max_ns} {
+                lappend fails [list "Skew pair $p" "$v ns" "<= $max_ns ns"]
+            }
+        }
+    }
+    return [dict create status [expr {[llength $fails] ? "FAIL" : "PASS"}] fails $fails]
+}
+
+# ---- Step : Rx Power - single call at 1000BaseT returns all 4 pairs ----
+proc aescans_ct_rxpwr { w } {
+    global AESCANS_TEST_PORT AESCANS_CABLE_CRITERIA aescans_bt_data
+    set c [dict get $AESCANS_CABLE_CRITERIA rx_power]
+    set min_db [dict get $c min_rx_db]
+    set fails {}
+    if {[catch {pva_rx_pwr $AESCANS_TEST_PORT stat} raw]} {
+        foreach p [dict get $c pairs] {
+            dict set aescans_bt_data rx_p$p NA
+            lappend fails [list "Rx power pair $p" "command error" "> $min_db dB"]
+        }
+        return [dict create status FAIL fails $fails]
+    }
+    puts_log "DEBUG: CT rx_pwr raw : $raw"
+    set d [aescans_bt_parse_rx_power $raw]
+    foreach p [dict get $c pairs] {
+        set v [dict get $d p$p]
+        dict set aescans_bt_data rx_p$p $v
+        if {$v eq "NA"} {
+            lappend fails [list "Rx power pair $p" "no measurement" "> $min_db dB"]
+        } else {
+            puts_log "INFO: CT Rx power pair $p : $v dB"
+            if {$v <= $min_db} {
+                lappend fails [list "Rx power pair $p" "$v dB" "> $min_db dB"]
+            }
+        }
+    }
+    return [dict create status [expr {[llength $fails] ? "FAIL" : "PASS"}] fails $fails]
+}
+
+# ---- Step : evaluate + store the cable results CSV ----
+# <ts>_pva_sifos_cable_<serial>_<PASS|FAIL>.csv in PVADATA_DIR
+proc aescans_ct_store { w } {
+    global aescans_bt_data aescans_bt_fail_count PVADATA_DIR AESCANS_TEST_PORT
+    global aescans_cable_number aescans_cable_id AESCANS_CABLE_CRITERIA
+    set serial [string trim $aescans_cable_id]
+    set overall [expr {$aescans_bt_fail_count == 0 ? "PASS" : "FAIL"}]
+    set ts [aescans_ts_file]
+    set fname "${ts}_pva_sifos_cable_${serial}_${overall}.csv"
+    set fpath [file join $PVADATA_DIR $fname]
+    puts_log "DEBUG: CT store writing $fpath"
+
+    set cycles [dict get $AESCANS_CABLE_CRITERIA link_test cycles]
+
+    set hdr [list record_ts cable_number cable_serial test_port link_speed_cfg links_attempted links_passed]
+    for {set i 1} {$i <= $cycles} {incr i} { lappend hdr "link_speed_${i}" }
+    for {set i 1} {$i <= $cycles} {incr i} { lappend hdr "link_time_${i}_ms" }
+    lappend hdr avg_link_time_ms max_link_time_ms
+    foreach p {1 2 3 4} { lappend hdr "snr_pair${p}_db" }
+    foreach p {1 2 3 4} { lappend hdr "psd_min_pair${p}_db" "psd_min_freq_pair${p}_mhz" "psd_file_pair${p}" }
+    foreach p {1 2 3 4} { lappend hdr "echo_pair${p}_db" }
+    foreach g {12 13 14 23 24 34} { lappend hdr "xtalk_pairs${g}_db" }
+    foreach p {1 2 3 4} { lappend hdr "rx_pwr_pair${p}_db" }
+    foreach p {1 2 3 4} { lappend hdr "skew_pair${p}_ns" }
+    lappend hdr fail_count overall_result
+
+    set row [list [aescans_ts_row] [string trim $aescans_cable_number] $serial \
+        $AESCANS_TEST_PORT [_bt link_speed_cfg] $cycles [_bt link_pass]]
+    set speeds [_bt link_speeds]
+    for {set i 0} {$i < $cycles} {incr i} {
+        lappend row [expr {$speeds ne "NA" && $i < [llength $speeds] ? [lindex $speeds $i] : "NA"}]
+    }
+    set times [_bt link_times]
+    for {set i 0} {$i < $cycles} {incr i} {
+        lappend row [expr {$times ne "NA" && $i < [llength $times] ? [lindex $times $i] : "NA"}]
+    }
+    lappend row [_bt link_avg_ms] [_bt link_max_ms]
+    foreach p {1 2 3 4} { lappend row [_bt snr_p$p] }
+    foreach p {1 2 3 4} { lappend row [_bt psd_min_p$p] [_bt psd_min_freq_p$p] [_bt psd_file_p$p] }
+    foreach p {1 2 3 4} { lappend row [_bt echo_p$p] }
+    foreach g {12 13 14 23 24 34} { lappend row [_bt xtalk_pg$g] }
+    foreach p {1 2 3 4} { lappend row [_bt rx_p$p] }
+    foreach p {1 2 3 4} { lappend row [_bt skew_p$p] }
+    lappend row $aescans_bt_fail_count $overall
+
+    if {[catch {
+        file mkdir $PVADATA_DIR
+        set fh [open $fpath w]
+        puts $fh [aescans_csv_join $hdr]
+        puts $fh [aescans_csv_join $row]
+        close $fh
+    } werr]} {
+        return [dict create status FAIL fails [list [list "results CSV" "write error: $werr" "file written to pvadata"]]]
+    }
+    puts_log "INFO: CT results written : $fpath ($overall)"
+    dict set aescans_bt_data results_file $fname
+    return [dict create status PASS fails {}]
+}
+
+#----------------------------------------------------------------------------------------------
+puts_log "DEBUG: aescans_test_progress_dialog{...} procedure"
+# -----------------------------------------------------------------------------------------------
+# Name : aescans_test_progress_dialog
+# Description : STEP 4 test progress splash + PASS/FAIL result page (Uhnder MAT3B test screen
+#               heritage). Common screen code for board and cable tests; the step list that is
+#               run and the PASS/FAIL criteria are selected by mode. Shows a step-by-step status
+#               list, an overall progress bar and elapsed time while the test runs, then
+#               automatically transitions to a PASS (green) / FAIL (red) / ABORTED (orange)
+#               result screen in the same window when testing completes. On FAIL the result
+#               screen reports which step failed, the measured value and the pass criteria.
+#               The window is created once and reused (contents rebuilt per run).
+#               SIMULATION : real Sifos test engine integration is the next build. Each step
+#               sleeps its catalog time (total ~30 s) using event-driven ticks so the Abort
+#               button stays live. Results alternate PASS / FAIL per run and on FAIL runs a
+#               randomly selected measurement step fails with its catalog fail value.
+#               AESCANS_SIM_FORCE_FAIL 1 forces every run to FAIL.
+#               Images expected in: $AESCANS_IMAGES_DIR/
+#                   apptronik_logo.png, test_running.png
+# Parmmeters : mode = board | cable | custom
+# Returns : NEXT = Test Next DUT pressed (return to STEP 2)
+#           EXIT = Exit pressed (terminate AESCANS)
+# -----------------------------------------------------------------------------------------------
+proc aescans_test_progress_dialog { mode } {
+    global AESCANS_SCRIPT_REV AESCANS_IMAGES_DIR
+    global AESCANS_SIM_FORCE_FAIL aescans_sim_run_count
+    global SIMULATE aescans_bt_data aescans_bt_fail_count AESCANS_TEST_PORT
+    global aescans_part_number aescans_serial_number
+    global aescans_cable_number aescans_cable_id
+    global aescans_test_abort aescans_test_done
+
+    # ---- per-mode test step catalog ----
+    # entry : {step-label sim-seconds measurement-name pass-criteria pass-value fail-value}
+    set real_mode 0
+    if {$mode eq "board"} {
+        set test_title "AESCANS - Board Test"
+        set dut_line "Part Number: $aescans_part_number      Serial Number: $aescans_serial_number"
+        if {!$SIMULATE} {
+            # REAL instrument test : step = {label est-seconds engine-proc}
+            set real_mode 1
+            set steps {
+                {"Instrument connection check" 2 aescans_bt_conncheck}
+                {"Link test - 10 cycles @ 100 Mbps Full Duplex" 15 aescans_bt_link_test}
+                {"SNR - pairs 2 & 3" 4 aescans_bt_snr}
+                {"PSD - pairs 2 & 3 (1-100 MHz)" 8 aescans_bt_psd}
+                {"Rx Power - pairs 2 & 3" 6 aescans_bt_rxpwr}
+                {"Evaluate & store results" 2 aescans_bt_store}
+            }
+        } else {
+        set steps {
+            {"Instrument connection check" 2 "PVA probe response" "response OK" "OK" "no response"}
+            {"Link test - autonegotiation" 5 "links passed" "25/25 links at 1000BaseT" "25/25" "22/25"}
+            {"SNR - pairs 1-4" 5 "SNR worst pair" ">= 25.0 dB" "33.5 dB" "19.2 dB"}
+            {"Echo - pairs 1-4" 5 "Echo worst pair" ">= 20.0 dB" "27.4 dB" "14.8 dB"}
+            {"PSD - pairs 1-4" 5 "PSD delta at 50 MHz vs golden" "within +/- 3.0 dB" "+0.8 dB" "-5.6 dB"}
+            {"Rx Power - pairs 1-4" 4 "Rx power worst pair" ">= -4.0 dB" "-1.5 dB" "-6.3 dB"}
+            {"Evaluate results - board criteria" 4 "criteria summary" "all steps PASS" "all PASS" "step FAIL"}
+        }
+        }
+    } elseif {$mode eq "cable"} {
+        set test_title "AESCANS - Cable Test"
+        set dut_line "Cable Number: $aescans_cable_number      Cable Serial: $aescans_cable_id"
+        if {!$SIMULATE} {
+            # REAL instrument test : auto-negotiated links against the Gbps switch
+            set real_mode 1
+            set steps {
+                {"Instrument connection check" 2 aescans_bt_conncheck}
+                {"Link test - 10 auto-negotiated cycles" 30 aescans_ct_link_test}
+                {"SNR - pairs 1-4" 6 aescans_ct_snr}
+                {"PSD - pairs 1-4 (1-100 MHz)" 10 aescans_ct_psd}
+                {"Echo - pairs 1-4" 6 aescans_ct_echo}
+                {"Crosstalk - cross pairs 1-4" 6 aescans_ct_xtalk}
+                {"Rx Power - pairs 1-4" 3 aescans_ct_rxpwr}
+                {"Skew - pairs 1-4" 4 aescans_ct_skew}
+                {"Evaluate & store results" 2 aescans_ct_store}
+            }
+        } else {
+        set steps {
+            {"Instrument connection check" 2 "PVA probe response" "response OK" "OK" "no response"}
+            {"Forced link - 1000BaseT" 4 "link result" "LINKED at 1000BaseT" "LINKED" "UNLINKED"}
+            {"Forced link - 100BaseTX" 3 "link result" "LINKED at 100BaseTX" "LINKED" "UNLINKED"}
+            {"SNR - pairs 1-4" 4 "SNR worst pair" ">= 25.0 dB" "34.1 dB" "18.7 dB"}
+            {"Echo - pairs 1-4" 4 "Echo worst pair" ">= 20.0 dB" "26.9 dB" "13.5 dB"}
+            {"PSD - pairs 1-4" 4 "PSD delta at 50 MHz vs golden" "within +/- 3.0 dB" "-0.4 dB" "+4.9 dB"}
+            {"Crosstalk - pair combinations" 3 "NEXT worst combination" ">= 30.0 dB" "38.2 dB" "24.6 dB"}
+            {"Rx Power - pairs 1-4" 3 "Rx power worst pair" ">= -4.0 dB" "-1.8 dB" "-5.9 dB"}
+            {"Evaluate results - cable criteria" 3 "criteria summary" "all steps PASS" "all PASS" "step FAIL"}
+        }
+        }
+    } else {
+        set test_title "AESCANS - Custom Test"
+        set dut_line "Custom Test (measurement selection page: next build)"
+        set steps {
+            {"Instrument connection check" 2 "PVA probe response" "response OK" "OK" "no response"}
+            {"Custom measurement set" 8 "measurement set" "all selected measurements PASS" "all PASS" "measurement FAIL"}
+            {"Evaluate results" 2 "criteria summary" "all steps PASS" "all PASS" "step FAIL"}
+        }
+    }
+    set nsteps [llength $steps]
+
+    # ---- SIMULATION result plan : alternate PASS / FAIL, random failing step on FAIL runs ----
+    # (skipped entirely in real mode)
+    if {!$real_mode} {
+    if {![info exists aescans_sim_run_count]} { set aescans_sim_run_count 0 }
+    incr aescans_sim_run_count
+    set sim_fail 0
+    set sim_all 0
+    if {$AESCANS_SIM_FORCE_FAIL == 3} {
+        # demo cycle by run number : 1=PASS, 2=low failures, 3=ALL failures, 4=PASS, ...
+        set phase [expr {$aescans_sim_run_count % 3}]
+        if {$phase == 2} { set sim_fail 1 }
+        if {$phase == 0} { set sim_fail 1 ; set sim_all 1 }
+    } elseif {$AESCANS_SIM_FORCE_FAIL == 2} {
+        set sim_fail 1 ; set sim_all 1
+    } elseif {$AESCANS_SIM_FORCE_FAIL == 1} {
+        set sim_fail 1
+    } else {
+        set sim_fail [expr {($aescans_sim_run_count % 2) == 0}]
+    }
+    set fail_idx_list {}
+    if {$sim_fail && $sim_all} {
+        # ALL measurement steps fail : every step except connection check (0) and evaluate (last)
+        for {set idx 1} {$idx <= ($nsteps - 2)} {incr idx} { lappend fail_idx_list $idx }
+    } elseif {$sim_fail} {
+        # 1-3 random distinct measurement steps : skip connection check (0) and evaluate (last)
+        set nfail [expr {1 + int(rand() * 3)}]
+        if {$nfail > ($nsteps - 2)} { set nfail [expr {$nsteps - 2}] }
+        while {[llength $fail_idx_list] < $nfail} {
+            set idx [expr {1 + int(rand() * ($nsteps - 2))}]
+            if {[lsearch -integer $fail_idx_list $idx] < 0} { lappend fail_idx_list $idx }
+        }
+        set fail_idx_list [lsort -integer $fail_idx_list]
+    }
+    puts_log "INFO: STEP4 ($mode) sim run $aescans_sim_run_count plan=[expr {$sim_fail ? "FAIL steps ($fail_idx_list)" : "PASS"}]"
+    }
+
+    # ---- window : created once, contents rebuilt per run ----
+    set w .aescans_test
+    if {![winfo exists $w]} {
+        toplevel $w
+        wm geometry $w "1060x700+30+20"
+    } else {
+        foreach child [winfo children $w] { destroy $child }
+        wm deiconify $w
+    }
+    wm title $w $test_title
+
+    catch {font delete tfont1}; font create tfont1 -family Verdana -size 14 -weight bold
+    catch {font delete tfont2}; font create tfont2 -family Verdana -size 12
+    catch {font delete tfont2b}; font create tfont2b -family Verdana -size 12 -weight bold
+    catch {font delete tfont3}; font create tfont3 -family Verdana -size 9
+    catch {font delete tfontbig}; font create tfontbig -family Verdana -size 48 -weight bold
+    catch {font delete tfontmed}; font create tfontmed -family Verdana -size 28 -weight bold
+    catch {font delete tfontsm};  font create tfontsm  -family Verdana -size 10
+    catch {font delete tfontsmb}; font create tfontsmb -family Verdana -size 10 -weight bold
+
+    catch {image delete timg_logo}
+    if {[catch {image create photo timg_logo -file "$AESCANS_IMAGES_DIR/apptronik_logo.png"}]} {
+        image create photo timg_logo
+        puts_log "WARNING: image missing: $AESCANS_IMAGES_DIR/apptronik_logo.png"
+    }
+    catch {image delete timg_running}
+    if {[catch {image create photo timg_running -file "$AESCANS_IMAGES_DIR/test_running.png"}]} {
+        image create photo timg_running
+        puts_log "WARNING: image missing: $AESCANS_IMAGES_DIR/test_running.png"
+    }
+
+    frame $w.f0 -bg gray94
+    place $w.f0 -x 0 -y 0 -relwidth 1 -relheight 1
+
+    # ---- progress frame ----
+    frame $w.prog -bg gray94
+    place $w.prog -x 0 -y 0 -relwidth 1 -relheight 1
+
+    # Test Running banner : full size, centered across the page
+    label $w.prog.banner -image timg_running -bg gray94
+    grid $w.prog.banner -row 0 -column 0 -columnspan 3 -pady 6
+
+    label $w.prog.hdr -text "STEP 4. $test_title    Rev: $AESCANS_SCRIPT_REV" -bg gray80 -height 2 -relief ridge -borderwidth 1 -font tfont1
+    grid $w.prog.hdr -row 1 -column 0 -columnspan 3 -sticky news -padx 12 -pady 4
+
+    label $w.prog.dut -text $dut_line -bg "#E0F7E0" -relief ridge -borderwidth 1 -padx 10 -pady 6 -font tfont2
+    grid $w.prog.dut -row 2 -column 0 -columnspan 3 -sticky news -padx 12 -pady 4
+
+    # step status list
+    frame $w.prog.steps -bg gray94
+    grid $w.prog.steps -row 3 -column 0 -columnspan 3 -sticky w -padx 30 -pady 6
+    for {set i 0} {$i < $nsteps} {incr i} {
+        set lbl [lindex [lindex $steps $i] 0]
+        label $w.prog.steps.n$i -text "[expr {$i+1}]. $lbl" -bg gray94 -anchor w -font tfont2
+        label $w.prog.steps.s$i -text "PENDING" -bg gray94 -fg gray40 -anchor w -width 10 -font tfont2b
+        grid $w.prog.steps.n$i -row $i -column 0 -sticky w -pady 1
+        grid $w.prog.steps.s$i -row $i -column 1 -sticky w -pady 1 -padx 30
+    }
+
+    # overall progress bar + status + elapsed
+    if {[catch {ttk::progressbar $w.prog.bar -orient horizontal -length 700 -maximum 100 -mode determinate}]} {
+        # ttk unavailable fallback : canvas bar
+        canvas $w.prog.bar -width 700 -height 22 -bg white -relief sunken -borderwidth 1
+        $w.prog.bar create rectangle 0 0 0 22 -fill "#5AA7EC" -outline "" -tags fill
+        proc aescans_bar_set { c pct } { $c coords fill 0 0 [expr {int(7.0*$pct)}] 22 }
+    } else {
+        proc aescans_bar_set { c pct } { $c configure -value $pct }
+    }
+    grid $w.prog.bar -row 4 -column 0 -columnspan 3 -padx 30 -pady 8 -sticky w
+
+    label $w.prog.status -text "Starting..." -bg gray94 -anchor w -font tfont2b -fg "#1B62A8"
+    grid $w.prog.status -row 5 -column 0 -columnspan 3 -sticky w -padx 30
+    label $w.prog.elapsed -text "Elapsed: 0 s" -bg gray94 -anchor w -font tfont2
+    grid $w.prog.elapsed -row 6 -column 0 -sticky sw -padx 30 -pady 14
+
+    button $w.prog.abort -text "ABORT" -command {set aescans_test_abort 1} -height 2 -width 12 -font tfont1 -bg "#E85555" -activebackground "#F08080"
+    grid $w.prog.abort -row 6 -column 2 -pady 14 -padx 24 -sticky se
+    grid rowconfigure $w.prog 6 -weight 1
+    grid columnconfigure $w.prog 1 -weight 1
+
+    label $w.prog.rev -text "AESCANS Rev: $AESCANS_SCRIPT_REV" -bg gray94 -font tfont3
+    grid $w.prog.rev -row 7 -column 0 -columnspan 3 -pady 4 -sticky s
+
+    update
+
+    # ---- test engine ----
+    set aescans_test_abort 0
+    set total_secs 0
+    foreach s $steps { incr total_secs [lindex $s 1] }
+    set done_secs 0
+    set t_start [clock seconds]
+    set overall PASS
+    set fail_list {}
+
+    if {$real_mode} {
+        # ================= REAL instrument engine (SIMULATE 0) =================
+        set aescans_bt_data [dict create]
+        set aescans_bt_fail_count 0
+        global aescans_rt_t_start
+        set aescans_rt_t_start $t_start
+        for {set i 0} {$i < $nsteps} {incr i} {
+            if {$aescans_test_abort} { break }
+            set entry [lindex $steps $i]
+            set lbl  [lindex $entry 0]
+            set eng  [lindex $entry 2]
+            $w.prog.steps.s$i configure -text "RUNNING" -fg "#1B62A8"
+            $w.prog.status configure -text "Step [expr {$i+1}]/$nsteps : $lbl"
+            puts_log "INFO: STEP4 REAL ($mode) step [expr {$i+1}]/$nsteps : $lbl"
+            update
+            if {[catch {$eng $w} res]} {
+                set res [dict create status FAIL fails [list [list $lbl "engine error: $res" "step completes"]]]
+            }
+            set st [dict get $res status]
+            if {$st eq "ABORT"} {
+                $w.prog.steps.s$i configure -text "ABORTED" -fg "#C46A10"
+                set aescans_test_abort 1
+                break
+            }
+            foreach f [dict get $res fails] {
+                lappend fail_list [list "[expr {$i+1}]. $lbl" [lindex $f 0] [lindex $f 1] [lindex $f 2]]
+                puts_log "INFO: STEP4 REAL FAIL : [lindex $f 0] = [lindex $f 1] (criteria: [lindex $f 2])"
+            }
+            set aescans_bt_fail_count [llength $fail_list]
+            if {$st eq "FAIL"} {
+                $w.prog.steps.s$i configure -text "FAIL" -fg "#C22020"
+                set overall FAIL
+            } else {
+                $w.prog.steps.s$i configure -text "DONE" -fg "#1E8A3C"
+            }
+            aescans_bar_set $w.prog.bar [expr {100.0 * ($i+1) / $nsteps}]
+            $w.prog.elapsed configure -text "Elapsed: [expr {[clock seconds] - $t_start}] s"
+            update
+        }
+        catch {aescans_bt_phy_reset $AESCANS_TEST_PORT}
+    } else {
+    for {set i 0} {$i < $nsteps} {incr i} {
+        if {$aescans_test_abort} { break }
+        set entry [lindex $steps $i]
+        set lbl      [lindex $entry 0]
+        set secs     [lindex $entry 1]
+        set meas     [lindex $entry 2]
+        set criteria [lindex $entry 3]
+        set pval     [lindex $entry 4]
+        set fval     [lindex $entry 5]
+        $w.prog.steps.s$i configure -text "RUNNING" -fg "#1B62A8"
+        $w.prog.status configure -text "Step [expr {$i+1}]/$nsteps : $lbl"
+        puts_log "INFO: STEP4 ($mode) step [expr {$i+1}]/$nsteps : $lbl"
+        update
+        set ticks [expr {$secs * 10}]
+        for {set t 0} {$t < $ticks} {incr t} {
+            if {$aescans_test_abort} { break }
+            set ::aescans_tick 0
+            after 100 {set ::aescans_tick 1}
+            vwait ::aescans_tick
+            set pct [expr {100.0 * ($done_secs + ($t+1)/10.0) / $total_secs}]
+            aescans_bar_set $w.prog.bar $pct
+            $w.prog.elapsed configure -text "Elapsed: [expr {[clock seconds] - $t_start}] s"
+        }
+        if {$aescans_test_abort} {
+            $w.prog.steps.s$i configure -text "ABORTED" -fg "#C46A10"
+            break
+        }
+        incr done_secs $secs
+        # SIMULATION PASS/FAIL : planned failing step reports its catalog fail value;
+        # evaluate step (last) fails whenever any earlier step failed
+        if {$sim_fail && [lsearch -integer $fail_idx_list $i] >= 0} {
+            $w.prog.steps.s$i configure -text "FAIL" -fg "#C22020"
+            set overall FAIL
+            lappend fail_list [list "[expr {$i+1}]. $lbl" $meas $fval $criteria]
+            puts_log "INFO: STEP4 ($mode) FAIL at step [expr {$i+1}] : $meas = $fval (criteria: $criteria)"
+        } elseif {$overall eq "FAIL" && $i == ($nsteps-1)} {
+            $w.prog.steps.s$i configure -text "FAIL" -fg "#C22020"
+        } else {
+            $w.prog.steps.s$i configure -text "DONE" -fg "#1E8A3C"
+        }
+        update
+    }
+    }
+    if {$aescans_test_abort} { set overall ABORTED }
+    set elapsed [expr {[clock seconds] - $t_start}]
+    puts_log "INFO: STEP4 ($mode) result=$overall elapsed=${elapsed}s"
+
+    # ---- auto-transition : result screen in the same window ----
+    place forget $w.prog
+
+    if {$overall eq "PASS"} {
+        set rbg "#6FC58B" ; set rtxt PASS
+    } elseif {$overall eq "FAIL"} {
+        set rbg "#E85555" ; set rtxt FAIL
+    } else {
+        set rbg "#F2A03D" ; set rtxt ABORTED
+    }
+
+    frame $w.result -bg $rbg
+    place $w.result -x 0 -y 0 -relwidth 1 -relheight 1
+
+    label $w.result.logo -image timg_logo -bg $rbg
+    grid $w.result.logo -row 0 -column 0 -padx 16 -pady 8 -sticky w
+    label $w.result.hdr -text "$test_title - Result" -bg $rbg -font tfont1
+    grid $w.result.hdr -row 0 -column 1 -columnspan 2 -pady 8
+
+    # ---- result template select (common : board and cable) ----
+    #      >= 5 failed tests -> compact All-Test-Fail template ; < 5 -> standard template
+    set nfails [llength $fail_list]
+    if {$nfails >= 5} {
+        set f_big tfontmed ; set big_pady 4
+        set f_row tfontsm  ; set f_rowb tfontsmb ; set row_pady 1 ; set panel_padx 50
+    } else {
+        set f_big tfontbig ; set big_pady 16
+        set f_row tfont2   ; set f_rowb tfont2b  ; set row_pady 2 ; set panel_padx 80
+    }
+    label $w.result.big -text $rtxt -bg $rbg -fg white -font $f_big -height 1
+    grid $w.result.big -row 1 -column 0 -columnspan 3 -pady $big_pady -sticky news
+
+    label $w.result.dut -text $dut_line -bg $rbg -font tfont2b
+    grid $w.result.dut -row 2 -column 0 -columnspan 3 -pady 4
+    label $w.result.el -text "Test time: ${elapsed} s      Result: $rtxt" -bg $rbg -font tfont2
+    grid $w.result.el -row 3 -column 0 -columnspan 3 -pady 4
+
+    # ---- FAIL detail panel : lists ALL failed tests (step, measured value, pass criteria) ----
+    if {$overall eq "FAIL"} {
+        frame $w.result.fd -bg white -relief ridge -borderwidth 2
+        grid $w.result.fd -row 4 -column 0 -columnspan 3 -pady 8 -padx $panel_padx -sticky news
+        if {$nfails == ($nsteps - 2)} {
+            set fd_title "FAILURE DETAIL : ALL $nfails TESTS FAILED"
+        } else {
+            set fd_title "FAILURE DETAIL : $nfails failed test(s)"
+        }
+        label $w.result.fd.t -text $fd_title -bg white -fg "#C22020" -font $f_rowb
+        grid $w.result.fd.t -row 0 -column 0 -columnspan 3 -pady 4
+        label $w.result.fd.h0 -text "Failed Step" -bg white -anchor w -font $f_rowb
+        label $w.result.fd.h1 -text "Measured" -bg white -anchor w -font $f_rowb
+        label $w.result.fd.h2 -text "Pass Criteria" -bg white -anchor w -font $f_rowb
+        grid $w.result.fd.h0 -row 1 -column 0 -sticky w -padx 14 -pady $row_pady
+        grid $w.result.fd.h1 -row 1 -column 1 -sticky w -padx 14 -pady $row_pady
+        grid $w.result.fd.h2 -row 1 -column 2 -sticky w -padx 14 -pady $row_pady
+        set fr 2
+        foreach f $fail_list {
+            set stp [lindex $f 0] ; set msn [lindex $f 1] ; set val [lindex $f 2] ; set crit [lindex $f 3]
+            label $w.result.fd.a$fr -text $stp -bg white -anchor w -font $f_row
+            label $w.result.fd.b$fr -text "$msn = $val" -bg white -anchor w -font $f_row -fg "#C22020"
+            label $w.result.fd.c$fr -text $crit -bg white -anchor w -font $f_row -fg "#1E8A3C"
+            grid $w.result.fd.a$fr -row $fr -column 0 -sticky w -padx 14 -pady $row_pady
+            grid $w.result.fd.b$fr -row $fr -column 1 -sticky w -padx 14 -pady $row_pady
+            grid $w.result.fd.c$fr -row $fr -column 2 -sticky w -padx 14 -pady $row_pady
+            incr fr
+        }
+        grid columnconfigure $w.result.fd 2 -weight 1
+    }
+
+    button $w.result.next -text "Test Next DUT" -command {set aescans_test_done NEXT} -height 2 -width 14 -font tfont1
+    button $w.result.exit -text "Exit" -command {set aescans_test_done EXIT} -height 2 -width 10 -font tfont1
+    button $w.result.res  -text "Results" -command aescans_show_results -height 2 -width 12 -font tfont1
+    grid $w.result.next -row 6 -column 0 -pady 24 -padx 60 -sticky sw
+    grid $w.result.exit -row 6 -column 1 -pady 24 -sticky s
+    grid $w.result.res  -row 6 -column 2 -pady 24 -padx 60 -sticky se
+    grid rowconfigure $w.result 6 -weight 1
+    grid columnconfigure $w.result 1 -weight 1
+
+    label $w.result.rev -text "AESCANS Rev: $AESCANS_SCRIPT_REV" -bg $rbg -font tfont3
+    grid $w.result.rev -row 7 -column 0 -columnspan 3 -pady 4 -sticky s
+
+    set aescans_test_done ""
+    vwait aescans_test_done
+
+    destroy $w.result
+    wm withdraw $w
+    return $aescans_test_done
+}
+
+#----------------------------------------------------------------------------------------------
 puts_log "DEBUG: main{...}"
 # -----------------------------------------------------------------------------------------------
 # Name : main 
@@ -1487,7 +3354,7 @@ puts_log "DEBUG: main{...}"
 # SIFOS RX Power Script
 # TODO JCM make a main procedure and pass in a list of globals 
 puts_log ""
-puts_log "INFO: Starting MAT3 Sifos Production Script: $UHPASS_SCRIPT_REV ..."
+puts_log "INFO: Starting AESCANS - Apptronik EtherCAT Sifos Cable And Network Scan  Rev: $AESCANS_SCRIPT_REV"
 puts_log "------------------------------------------------------"
 
 set ping_check [ping_test $SIFOS_INSTRUMENT_IP_ADDRESS]
@@ -1514,24 +3381,67 @@ while {1} {
     }
     puts_log "INFO: AESCANS Device Under Test : $aescans_dut_type"
 
-    # ---- STEP 2 : context-sensitive DUT info page ----
-    if {$aescans_dut_type eq $DUT_TYPE_BOARD} {
-        set rc [aescans_board_info_dialog]
-    } elseif {$aescans_dut_type eq $DUT_TYPE_CABLE} {
-        set rc [aescans_cable_select_dialog]
-    } else {
-        # Custom Test : info page not yet specified
-        puts "Custom Test selected - custom test page not yet implemented."
-        set rc 1
-    }
+    # ---- STEP 2 <-> STEP 3 inner loop ----
+    set advance 0
+    while {1} {
+        # STEP 2 : context-sensitive DUT info page
+        if {$aescans_dut_type eq $DUT_TYPE_BOARD} {
+            set rc [aescans_board_info_dialog]
+        } elseif {$aescans_dut_type eq $DUT_TYPE_CABLE} {
+            set rc [aescans_cable_select_dialog]
+        } else {
+            puts "Custom Test selected - custom test page not yet implemented."
+            set rc 1
+        }
+        if {$rc == 0} {
+            puts "AESCANS exited. Shell remains active - source the script again to restart."
+            return
+        }
+        if {$rc == 2} { break }   ;# Back -> STEP 1
 
-    if {$rc == 0} {
-        puts "AESCANS exited. Shell remains active - source the script again to restart."
-        return
+        # STEP 3 : setup verification (board / cable only)
+        if {$aescans_dut_type eq $DUT_TYPE_BOARD} {
+            set rc3 [aescans_setup_verify_dialog board]
+        } elseif {$aescans_dut_type eq $DUT_TYPE_CABLE} {
+            set rc3 [aescans_setup_verify_dialog cable]
+        } else {
+            set rc3 1
+        }
+        if {$rc3 == 0} {
+            puts "AESCANS exited. Shell remains active - source the script again to restart."
+            return
+        }
+        if {$rc3 == 2} { continue }   ;# Back -> STEP 2
+
+        # ---- STEP 4 : RUN TEST -> progress splash -> auto PASS/FAIL screen ----
+        puts ""
+        puts "=============================================================="
+        puts " RUN TEST : DUT type   : $aescans_dut_type"
+        if {$aescans_dut_type eq $DUT_TYPE_BOARD} {
+            puts "            Part Number  : $aescans_part_number"
+            puts "            Serial Number: $aescans_serial_number"
+            set test_mode board
+        } elseif {$aescans_dut_type eq $DUT_TYPE_CABLE} {
+            puts "            Cable Number : $aescans_cable_number"
+            puts "            Cable Serial : $aescans_cable_id"
+            set test_mode cable
+        } else {
+            set test_mode custom
+        }
+        puts "=============================================================="
+        set test_result [aescans_test_progress_dialog $test_mode]
+        puts_log "INFO: AESCANS STEP4 dialog returned : $test_result"
+        if {$test_result eq "EXIT"} {
+            puts "AESCANS exited. Shell remains active - source the script again to restart."
+            return
+        }
+        # Test Next DUT -> back to STEP 2 for the next unit
+        continue
     }
-    if {$rc == 2} { continue }
-    break
+    if {$advance} { break }
 }
+
+return
 
 set run_test_complete 0
 set test_run_number 0
