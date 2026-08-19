@@ -29,6 +29,7 @@ set AESCANS_BOARD_CRITERIA {
         min_psd_db          -5
         near_min_margin_db  5
         near_min_freq_mhz   85
+        dip_recovery_db     0.5
     }
     rx_power {
         pairs               {2 3}
