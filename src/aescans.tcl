@@ -66,7 +66,7 @@ global AESCANS_BOARD_CRITERIA
 set AESCANS_BOARD_CRITERIA {
     link_test { cycles 10 speed_mbps 100 duplex full gap_ms 100 link_timeout_sec 5 max_link_time_ms 2500 max_avg_link_ms 2500 }
     snr       { pairs {2 3} avg 1 min_snr_db 30 }
-    psd       { pairs {2 3} start_mhz 1 stop_mhz 100 avg 8 min_psd_db -5 near_min_margin_db 5 near_min_freq_mhz 85 dip_recovery_db 0.5 }
+    psd       { pairs {2 3} start_mhz 1 stop_mhz 100 avg 8 min_psd_db -5 near_min_margin_db 5 near_min_freq_mhz 85 dip_recovery_db 0.5 dip_fit_margin_db 0.5 }
     rx_power  { pairs {2 3} min_rx_db -5 }
 }
 # external criteria file overrides the embedded defaults when present (silent either way)
@@ -77,7 +77,7 @@ global AESCANS_CABLE_CRITERIA
 set AESCANS_CABLE_CRITERIA {
     link_test { cycles 10 gap_ms 100 link_timeout_sec 10 expected_speed 1000 max_link_time_ms 5000 max_avg_link_ms 5000 }
     snr       { pairs {1 2 3 4} avg 1 min_snr_db 30 }
-    psd       { pairs {1 2 3 4} start_mhz 1 stop_mhz 100 avg 8 min_psd_db -5 near_min_margin_db 5 near_min_freq_mhz 85 dip_recovery_db 0.5 }
+    psd       { pairs {1 2 3 4} start_mhz 1 stop_mhz 100 avg 8 min_psd_db -5 near_min_margin_db 5 near_min_freq_mhz 85 dip_recovery_db 0.5 dip_fit_margin_db 0.5 }
     echo      { pairs {1 2 3 4} avg 1 max_echo_db -22 }
     xtalk     { pair_groups {12 13 14 23 24 34} avg 1 max_xtalk_db -35 }
     skew      { pairs {1 2 3 4} max_skew_ns 8 }
@@ -170,7 +170,7 @@ set UHPASS_DATA_SCHEMA 2
 # -----------------------------------------------------------------------------------------------
 # AESCANS script revision
 global AESCANS_SCRIPT_REV
-set AESCANS_SCRIPT_REV 0.46
+set AESCANS_SCRIPT_REV 0.54
 
 # Number of link/re-link repetitions at EACH speed x master/slave x MDI/MDI-X configuration
 # (Phase 1 repetitive link test). 100% of links must succeed or the link test FAILS and
@@ -1019,16 +1019,44 @@ puts_log "DEBUG: aescans_board_info_dialog{...} procedure"
 # -----------------------------------------------------------------------------------------------
 # EtherCAT board catalog : {pcba_apn  label(with joints)}
 global AESCANS_BOARD_TYPES
+# part number first, ascending by part number (per A2 Board List 8-19-2026)
 set AESCANS_BOARD_TYPES {
-    {820-000078 "RB430 / PB550 / PB1000  Axon HP (820-000078)  torso/thigh/hip"}
-    {820-000070 "RB150 / PB250 / PB320  Axon MP (820-000070)  shoulder/elbow/shank/leg"}
-    {820-000080 "PB70  Axon LP (820-000080)  wrist/neck small"}
-    {820-000106 "Wrist Controller (820-000106)  wrist/neck, EE interface"}
-    {820-000064 "Splitter Digital (820-000064)  arm/pelvis/leg splitters"}
-    {820-000089 "Splitter Breakout 2 ARM (820-000089)"}
-    {820-000091 "Splitter Breakout 2 PELVIS (820-000091)"}
-    {820-000090 "Splitter Breakout 2 LEG (820-000090)"}
-    {820-000075 "Body/Head Hydra (820-000075)  ECAT distribution"}
+    {820-000064-E "820-000064-E  Splitter Digital"}
+    {820-000070-J "820-000070-J  Axon 6.2 Medium Power"}
+    {820-000072-H "820-000072-H  Body Hydra Beta"}
+    {820-000075-E "820-000075-E  Head Hydra Beta"}
+    {820-000078-J "820-000078-J  Axon 6.2 High Power"}
+    {820-000080-H "820-000080-H  Axon 6.2 Low Power"}
+    {820-000091-E "820-000091-E  Splitter Breakout 2 Pelvis"}
+    {820-000111-A "820-000111-A  PMU 2.3 Beta"}
+    {820-000112-C "820-000112-C  Wrist & Neck Controller A2"}
+}
+
+# "Other" free-form DUT names : sanitize to a token safe for serials, CSV, and filenames
+#   spaces -> underscore, strip anything outside [A-Za-z0-9_-], cap at 24 chars
+proc aescans_sanitize_other_name { name } {
+    set s [string trim $name]
+    set s [string map {" " "_"} $s]
+    regsub -all {[^A-Za-z0-9_-]} $s "" s
+    return [string range $s 0 23]
+}
+
+# "Other" board radio : part number comes from the user-typed name. dofocus is 1 only
+# on radio click - the KeyRelease path must NEVER move focus (steals it mid-typing).
+proc aescans_board_select_other { w {dofocus 0} } {
+    global aescans_part_number aescans_board_other_name
+    if {![info exists aescans_board_other_name]} { set aescans_board_other_name "" }
+    set code [aescans_sanitize_other_name $aescans_board_other_name]
+    if {$code eq ""} { set code OTHER }
+    set aescans_part_number $code
+    aescans_board_validate $w
+    if {$dofocus} {
+        if {[string trim $aescans_board_other_name] eq ""} {
+            focus $w.othrow.ent
+        } else {
+            focus $w.sn_ent
+        }
+    }
 }
 
 proc aescans_board_select { w apn } {
@@ -1042,7 +1070,11 @@ proc aescans_board_select { w apn } {
 #   Part Number   : NNN-NNNNNN with optional -REV suffix (e.g. 820-000064-E, 820-000078)
 #   Serial Number : 8-24 alphanumeric characters       (e.g. 26020187165WH01)
 proc aescans_valid_board_pn { pn } {
-    return [regexp {^\d{3}-\d{6}(-[A-Za-z0-9]{1,3})?$} [string trim $pn]]
+    set pn [string trim $pn]
+    if {[regexp {^\d{3}-\d{6}(-[A-Za-z0-9]{1,3})?$} $pn]} { return 1 }
+    # free-form "Other" board names : sanitized letters/digits/underscore/dash, 2-24 chars
+    if {[regexp {^[A-Za-z0-9][A-Za-z0-9_-]{1,23}$} $pn]} { return 1 }
+    return 0
 }
 proc aescans_valid_board_sn { sn } {
     return [regexp {^[A-Za-z0-9]{8,24}$} [string trim $sn]]
@@ -1147,6 +1179,10 @@ proc aescans_board_info_dialog {} {
         -validate key -validatecommand {expr {[string length %P] <= 4}}
 
     label  $w.rev -text "AESCANS Rev: $AESCANS_SCRIPT_REV" -bg gray94 -font w.bfont3
+    # nav button container MUST be created before the buttons: Tk stacks later-created
+    # siblings on top, and a frame created after the buttons obscures them when they
+    # are gridded -in it.
+    frame $w.btnrow -bg gray94
     button $w.exit -text "Exit"    -command {set aescans_next -1} -height 1 -width 7 -font w.bfont2
     button $w.back -text "< Back"  -command {set aescans_next 2}  -height 1 -width 8 -font w.bfont2
     button $w.next -text "Next  >" -command {set aescans_next 1}  -height 1 -width 9 -font w.bfont2 -state disabled
@@ -1168,7 +1204,24 @@ proc aescans_board_info_dialog {} {
     }
     incr r
 
-    grid $w.sec_b      -row $r -column 0 -columnspan 4 -sticky news -padx 12 -pady 4
+    # ---- "Other" : free-form board name typed by the user ----
+    if {![info exists aescans_board_other_name]} { set aescans_board_other_name "" }
+    frame $w.othrow -bg gray94
+    radiobutton $w.othrow.rb -text "Other :" -variable aescans_board_type -value "OTHER|other" \
+        -bg gray94 -anchor w -font w.bfont2 -command [list aescans_board_select_other $w 1]
+    entry $w.othrow.ent -textvar aescans_board_other_name -bg lightyellow -relief sunken \
+        -borderwidth 2 -font w.bfont2 -width 28
+    pack $w.othrow.rb  -side left -padx {20 4}
+    pack $w.othrow.ent -side left -padx 4
+    grid $w.othrow -row $r -column 0 -columnspan 4 -sticky w
+    # typing the name auto-selects Other and updates the Part Number live (never moves focus)
+    bind $w.othrow.ent <KeyRelease> {
+        if {$aescans_board_type ne "OTHER|other"} { set aescans_board_type "OTHER|other" }
+        aescans_board_select_other [winfo toplevel %W]
+    }
+    incr r
+
+    grid $w.sec_b      -row $r -column 0 -columnspan 4 -sticky news -padx 12 -pady {16 4}
     incr r
     grid $w.scan_img   -row $r -column 0 -padx 8 -pady 4 -sticky e
     grid $w.bc_img     -row $r -column 1 -padx 4 -pady 4 -sticky w
@@ -1200,9 +1253,17 @@ proc aescans_board_info_dialog {} {
     grid $w.np_ent    -row $r -column 1 -sticky w -pady 6
     incr r
 
-    grid $w.back -row $r -column 0 -pady 6 -sticky s
-    grid $w.exit -row $r -column 1 -columnspan 2 -pady 6 -sticky s
-    grid $w.next -row $r -column 3 -pady 6 -sticky s
+    # nav buttons in their own row-frame : Back left, Exit centered, Next right,
+    # independent of the catalog grid's uneven column widths
+    grid $w.btnrow -row $r -column 0 -columnspan 4 -sticky sew -pady 6
+    grid $w.back -in $w.btnrow -row 0 -column 0 -sticky w -padx 40
+    grid $w.exit -in $w.btnrow -row 0 -column 1
+    grid $w.next -in $w.btnrow -row 0 -column 2 -sticky e -padx 40
+    # buttons were created before btnrow; raise above the frame or it obscures them
+    raise $w.back $w.btnrow ; raise $w.exit $w.btnrow ; raise $w.next $w.btnrow
+    grid columnconfigure $w.btnrow 0 -weight 1 -uniform b
+    grid columnconfigure $w.btnrow 1 -weight 1 -uniform b
+    grid columnconfigure $w.btnrow 2 -weight 1 -uniform b
     grid rowconfigure $w $r -weight 1
     incr r
     grid $w.rev  -row $r -column 0 -columnspan 4 -pady 4 -sticky s
@@ -1265,32 +1326,52 @@ set AESCANS_CABLE_TYPES {
 
 # EtherCAT harness catalog by cable number : {apn  code  label(with joint detail)}
 global AESCANS_CABLE_NUMBERS
+# EtherCAT cable catalog per A2 Cable List 08-19-2026 : {apn  code  label}
 set AESCANS_CABLE_NUMBERS {
-    {810-000352 810-000352 "810-000352  RCM > Splitter Arm (ECAT trunk)"}
-    {810-000389 810-000389 "810-000389  Pelvis Splitter > Leg Splitter"}
-    {810-000353 810-000353 "810-000353  RCM > Pelvis Splitter (ECAT trunk)"}
-    {840-000044 840-000044 "840-000044  Axon MP 1135MM  Splitter Arm > arm chain"}
-    {840-000041 840-000041 "840-000041  Axon MP 410MM   Splitter > R_shoulder_ie"}
-    {840-000045 840-000045 "840-000045  Axon MP 150MM   arm chain hop"}
-    {840-000046 840-000046 "840-000046  Axon MP 305MM   PB250 elbow hop"}
-    {840-000051 840-000051 "840-000051  Axon MP 250MM   L_elbow_fe hop"}
-    {840-000047 840-000047 "840-000047  Axon MP 825.5MM shank PB250 L1>L2"}
-    {840-000054 840-000054 "840-000054  Axon MP 978MM   shank chain"}
-    {840-000050 840-000050 "840-000050  Axon HP 622MM   leg > PB1000 hip"}
-    {840-000052 840-000052 "840-000052  Axon HP 410MM   leg HP hop"}
-    {840-000053 840-000053 "840-000053  Axon MP 591MM   leg chain hop"}
-    {840-000055 840-000055 "840-000055  Axon HP 476MM   Leg Splitter > leg HP"}
-    {840-000057 840-000057 "840-000057  Axon HP 229MM   torso RB430 hop"}
-    {810-000358 810-000358 "810-000358  Wrist Ctrl > Axon LP (neck)"}
-    {810-000348 810-000348 "810-000348  Wrist Ctrl > Axon LP (arm/wrist)"}
-    {810-000349 810-000349 "810-000349  Splitter Arm > Wrist Controller"}
-    {810-000359 810-000359 "810-000359  RCM > Wrist Controller (head)"}
-    {840-000043 840-000043 "840-000043  Axon MP 480MM   Wrist Ctrl > Neck RB150"}
-    {810-000324 810-000324 "810-000324  PMU > shoulder AUX (Ecat/Estop/12V)"}
-    {810-000345 810-000345 "810-000345  PMU > RTC PC (J18 Ecat IN)"}
-    {810-000347 810-000347 "810-000347  Network switch > RCM internal"}
-    {810-000364 810-000364 "810-000364  Wrist Ctrl > Psyonic hand (pwr/data)"}
-    {810-000344 810-000344 "810-000344  RTC PC > network switch (Ethernet)"}
+    {810-000405 810-000405 "810-000405 Splitter>AxonMP RB430 Pelvis R-Hip"}
+    {810-000406 810-000406 "810-000406 Splitter>AxonMP RB430 Pelvis L-Hip"}
+    {810-000464 810-000464 "810-000464 RTC PC ECAT: PMU > RTC PC"}
+    {810-000476 810-000476 "810-000476 Pelvis Spl > Arm Spl, L Arm"}
+    {810-000477 810-000477 "810-000477 Pelvis Spl > Arm Spl, R Arm"}
+    {810-000478 810-000478 "810-000478 Wrist Ctrl > Axon LP, L Arm A"}
+    {810-000479 810-000479 "810-000479 Wrist Ctrl > Axon LP, L Arm B"}
+    {810-000480 810-000480 "810-000480 Wrist Ctrl > Axon LP, R Arm B"}
+    {810-000481 810-000481 "810-000481 Wrist Ctrl > Axon LP, R Arm A"}
+    {810-000482 810-000482 "810-000482 Splitter > Wrist Ctrl, L Arm"}
+    {810-000483 810-000483 "810-000483 Splitter > Wrist Ctrl Mini, R Arm"}
+    {810-000511 810-000511 "810-000511 Wrist Ctrl > Axon LP, Neck L1"}
+    {810-000512 810-000512 "810-000512 Wrist Ctrl > Axon LP, Neck L2"}
+    {810-000513 810-000513 "810-000513 RCM > Wrist Ctrl, Head"}
+    {810-000516 810-000516 "810-000516 RCM > Pelvis Splitter"}
+    {810-000517 810-000517 "810-000517 Pelvis Spl > Leg Spl, Right"}
+    {810-000518 810-000518 "810-000518 Pelvis Spl > Leg Spl, Left"}
+    {840-000038 840-000038 "840-000038 Head Hydra Beta 190MM"}
+    {840-000056 840-000056 "840-000056 Axon 6.2 HP 305MM"}
+    {840-000057 840-000057 "840-000057 Axon 6.2 HP 229MM"}
+    {840-000078 840-000078 "840-000078 Spl>Axon6.2MP L Leg 880MM"}
+    {840-000079 840-000079 "840-000079 Spl>Axon6.2MP R Leg 880MM"}
+    {840-000080 840-000080 "840-000080 Spl>Axon6.2MP L Leg 622MM"}
+    {840-000081 840-000081 "840-000081 Spl>Axon6.2MP R Leg 622MM"}
+    {840-000082 840-000082 "840-000082 Spl>Axon6.2MP L Leg 481MM"}
+    {840-000083 840-000083 "840-000083 Spl>Axon6.2MP R Leg 880MM"}
+    {840-000084 840-000084 "840-000084 Spl>Axon6.2MP L Leg 1032MM"}
+    {840-000085 840-000085 "840-000085 Spl>Axon6.2MP R Leg 1032MM"}
+    {840-000086 840-000086 "840-000086 Spl>Axon6.2MP L Leg 476MM"}
+    {840-000087 840-000087 "840-000087 Spl>Axon6.2MP R Leg 476MM"}
+    {840-000088 840-000088 "840-000088 Wrist>Axon6.2MP Head 480MM"}
+    {840-000091 840-000091 "840-000091 Spl>Axon6.2MP Torso Yaw 410MM"}
+    {840-000092 840-000092 "840-000092 Spl>Axon6.2MP Torso_L1 190MM"}
+    {840-000093 840-000093 "840-000093 Spl>Axon6.2MP Torso_L2 190MM"}
+    {840-000094 840-000094 "840-000094 Spl>AxonMP L Arm 205MM"}
+    {840-000095 840-000095 "840-000095 Spl>AxonMP R Arm 205MM"}
+    {840-000096 840-000096 "840-000096 Spl>AxonMP L Arm 370MM"}
+    {840-000097 840-000097 "840-000097 Spl>AxonMP R Arm 370MM"}
+    {840-000098 840-000098 "840-000098 Spl>AxonMP L Arm 250MM"}
+    {840-000099 840-000099 "840-000099 Spl>AxonMP R Arm 250MM"}
+    {840-000100 840-000100 "840-000100 Spl>AxonMP L Arm 465MM"}
+    {840-000101 840-000101 "840-000101 Spl>AxonMP R Arm 465MM"}
+    {840-000102 840-000102 "840-000102 Spl>AxonMP L Arm 460MM"}
+    {840-000103 840-000103 "840-000103 Spl>AxonMP R Arm 460MM"}
 }
 
 # -----------------------------------------------------------------------------------------------
@@ -1339,6 +1420,19 @@ proc aescans_print_barcode {} {
 proc aescans_cable_gen_id {} {
     global aescans_cable_type aescans_cable_id aescans_cable_number
     global AESCANS_CABLE_TYPES AESCANS_CABLE_NUMBERS
+    global aescans_cable_other_name
+    if {![info exists aescans_cable_other_name]} { set aescans_cable_other_name "" }
+    if {$aescans_cable_type eq "OTHER"} {
+        set code [aescans_sanitize_other_name $aescans_cable_other_name]
+        if {$code eq ""} { set code OTHER }
+        set aescans_cable_number $code
+        set aescans_cable_id "CBL-${code}-[clock format [clock seconds] -format %Y%m%d-%H%M%S]"
+        global aescans_cable_win
+        if {[info exists aescans_cable_win] && $aescans_cable_win ne "" && [winfo exists $aescans_cable_win]} {
+            aescans_cable_validate $aescans_cable_win
+        }
+        return
+    }
     set code UNKNOWN
     foreach entry [concat $AESCANS_CABLE_TYPES $AESCANS_CABLE_NUMBERS] {
         if {[lindex $entry 0] eq $aescans_cable_type} { set code [lindex $entry 1] ; break }
@@ -1366,6 +1460,8 @@ proc aescans_valid_cable_number { num } {
     set num [string trim $num]
     if {[regexp {^\d{3}-\d{6}(-[A-Za-z0-9]{1,3})?$} $num]} { return 1 }
     if {[regexp {^[A-Z]{2,10}(-[A-Z0-9]{1,6})?$} $num]} { return 1 }
+    # free-form "Other" cable names : sanitized letters/digits/underscore/dash, 2-24 chars
+    if {[regexp {^[A-Za-z0-9][A-Za-z0-9_-]{1,23}$} $num]} { return 1 }
     return 0
 }
 proc aescans_valid_cable_sn { sn } {
@@ -1429,41 +1525,44 @@ proc aescans_cable_select_dialog {} {
     label $w.hdr -text "STEP 2. Select System Cable" -bg gray80 -height 2 -relief ridge -borderwidth 1 -font w.cfont1
     grid $w.hdr -row 0 -column 0 -columnspan 4 -sticky news -padx 12 -pady 6
 
-    # ---- section A : select by cable type ----
-    label $w.sec_a -text "Select by Cable Type" -bg gray88 -anchor w -padx 8 -font w.cfont2
-    grid $w.sec_a -row 1 -column 0 -columnspan 4 -sticky news -padx 12 -pady 4
-
-    set r 2 ; set c 0 ; set i 0
-    foreach entry $AESCANS_CABLE_TYPES {
-        set val [lindex $entry 0] ; set lbl [lindex $entry 2]
-        radiobutton $w.rbt$i -text $lbl -variable aescans_cable_type -value $val \
-            -bg gray94 -anchor w -font w.cfont2s -command aescans_cable_gen_id
-        grid $w.rbt$i -row $r -column $c -columnspan 2 -sticky w -padx 30
-        incr i
-        if {$c == 0} { set c 2 } else { set c 0 ; incr r }
-    }
-    incr r
-
-    # ---- section B : select by cable number (EtherCAT harness list, 2 columns) ----
-    label $w.sec_b -text "OR Select by Cable Number (EtherCAT harness, with joint)" -bg gray88 -anchor w -padx 8 -font w.cfont2
-    grid $w.sec_b -row $r -column 0 -columnspan 4 -sticky news -padx 12 -pady 4
-    incr r
-    set r0 $r ; set c 0 ; set i 0
-    set half [expr {([llength $AESCANS_CABLE_NUMBERS] + 1) / 2}]
+    # ---- section A : select by cable number (EtherCAT cable catalog, 3 columns) ----
+    label $w.sec_b -text "Select by Cable Number (EtherCAT cable catalog)" -bg gray88 -anchor w -padx 8 -font w.cfont2
+    grid $w.sec_b -row 1 -column 0 -columnspan 4 -sticky news -padx 12 -pady 4
+    set r 2
+    set r0 $r ; set i 0
+    # 3 columns : 44-entry catalog fits the page height
+    set third [expr {([llength $AESCANS_CABLE_NUMBERS] + 2) / 3}]
     foreach entry $AESCANS_CABLE_NUMBERS {
         set val [lindex $entry 0] ; set lbl [lindex $entry 2]
         radiobutton $w.rbn$i -text $lbl -variable aescans_cable_type -value $val \
             -bg gray94 -anchor w -font w.cfont2s -command aescans_cable_gen_id
-        set rr [expr {$r0 + ($i % $half)}]
-        set cc [expr {($i / $half) * 2}]
-        grid $w.rbn$i -row $rr -column $cc -columnspan 2 -sticky w -padx 20
+        set rr [expr {$r0 + ($i % $third)}]
+        set cc [expr {$i / $third}]
+        grid $w.rbn$i -row $rr -column $cc -sticky w -padx 6
         incr i
     }
-    set r [expr {$r0 + $half}]
+    set r [expr {$r0 + $third}]
+
+    # ---- "Other" : free-form cable name typed by the user ----
+    if {![info exists aescans_cable_other_name]} { set aescans_cable_other_name "" }
+    frame $w.othrow -bg gray94
+    radiobutton $w.othrow.rb -text "Other :" -variable aescans_cable_type -value OTHER \
+        -bg gray94 -anchor w -font w.cfont2s -command aescans_cable_gen_id
+    entry $w.othrow.ent -textvar aescans_cable_other_name -bg lightyellow -relief sunken \
+        -borderwidth 2 -font w.cfont2s -width 28
+    pack $w.othrow.rb  -side left -padx {6 4}
+    pack $w.othrow.ent -side left -padx 4
+    grid $w.othrow -row $r -column 0 -columnspan 2 -sticky w -padx 6 -pady {6 0}
+    # typing the name auto-selects Other and regenerates Cable Number + Serial live
+    bind $w.othrow.ent <KeyRelease> {
+        if {$aescans_cable_type ne "OTHER"} { set aescans_cable_type OTHER }
+        aescans_cable_gen_id
+    }
+    incr r
 
     # ---- section C : scan cable barcode (consistent with board page) ----
     label $w.sec_c -text "OR Scan Cable Barcode (populates Cable Number below)" -bg gray88 -anchor w -padx 8 -font w.cfont2
-    grid $w.sec_c -row $r -column 0 -columnspan 4 -sticky news -padx 12 -pady 4
+    grid $w.sec_c -row $r -column 0 -columnspan 4 -sticky news -padx 12 -pady {16 4}
     incr r
     global AESCANS_IMAGES_DIR
     catch {image delete w.cimg1} ; catch {image delete w.cimg1_raw}
@@ -1479,19 +1578,21 @@ proc aescans_cable_select_dialog {} {
             image delete ${img}_raw
         }
     }
-    label $w.scan_img -image w.cimg1 -bg gray94
-    label $w.bc_img   -image w.cimg2 -bg gray94
+    # scan row subframe : layout independent of the radio-catalog grid columns
+    frame $w.scanrow -bg gray94
+    label $w.scanrow.scan_img -image w.cimg1 -bg gray94
+    label $w.scanrow.bc_img   -image w.cimg2 -bg gray94
     entry $w.scan_ent -textvar aescans_cable_scan -bg lightyellow -relief sunken -borderwidth 2 -font w.cfont2 -width 28
-    # barcode label printer + print button, right of the scan entry
-    frame $w.printfr -bg gray94
-    label $w.printfr.pic -image w.cimg3 -bg gray94
-    button $w.printfr.btn -text "Print Barcode" -command aescans_print_barcode -height 1 -width 13 -font w.cfont2s
-    grid $w.printfr.pic -row 0 -column 0
-    grid $w.printfr.btn -row 1 -column 0 -pady 4
-    grid $w.scan_img -row $r -column 0 -padx 8 -pady 4 -sticky e
-    grid $w.bc_img   -row $r -column 1 -padx 4 -pady 4 -sticky w
-    grid $w.scan_ent -row $r -column 2 -sticky w -padx 4
-    grid $w.printfr  -row $r -column 3 -sticky w -padx 8 -pady 4
+    frame $w.scanrow.printfr -bg gray94
+    label $w.scanrow.printfr.pic -image w.cimg3 -bg gray94
+    button $w.scanrow.printfr.btn -text "Print Barcode" -command aescans_print_barcode -height 1 -width 13 -font w.cfont2s
+    grid $w.scanrow.printfr.pic -row 0 -column 0
+    grid $w.scanrow.printfr.btn -row 1 -column 0 -pady 4
+    pack $w.scanrow.scan_img -in $w.scanrow -side left -padx {20 4}
+    pack $w.scanrow.bc_img   -in $w.scanrow -side left -padx 4
+    pack $w.scan_ent         -in $w.scanrow -side left -padx 10
+    pack $w.scanrow.printfr  -in $w.scanrow -side left -padx 14
+    grid $w.scanrow -row $r -column 0 -columnspan 4 -sticky w -pady 4
     bind $w.scan_ent <Return> {
         set aescans_cable_number [string trim $aescans_cable_scan]
         aescans_cable_gen_id
@@ -1522,12 +1623,23 @@ proc aescans_cable_select_dialog {} {
     incr r
 
     label  $w.rev -text "AESCANS Rev: $AESCANS_SCRIPT_REV" -bg gray94 -font w.cfont3
+    # nav button container MUST be created before the buttons (see board page note)
+    frame $w.btnrow -bg gray94
     button $w.exit -text "Exit"    -command {set aescans_next -1} -height 1 -width 7 -font w.cfont2
     button $w.back -text "< Back"  -command {set aescans_next 2}  -height 1 -width 8 -font w.cfont2
     button $w.next -text "Next  >" -command {set aescans_next 1}  -height 1 -width 9 -font w.cfont2 -state disabled
-    grid $w.back -row $r -column 0 -pady 6 -sticky s
-    grid $w.exit -row $r -column 1 -columnspan 2 -pady 6 -sticky s
-    grid $w.next -row $r -column 3 -pady 6 -sticky s
+
+    # nav buttons in their own row-frame : Back left, Exit centered, Next right,
+    # independent of the catalog grid's uneven column widths
+    grid $w.btnrow -row $r -column 0 -columnspan 4 -sticky sew -pady 6
+    grid $w.back -in $w.btnrow -row 0 -column 0 -sticky w -padx 40
+    grid $w.exit -in $w.btnrow -row 0 -column 1
+    grid $w.next -in $w.btnrow -row 0 -column 2 -sticky e -padx 40
+    # buttons were created before btnrow; raise above the frame or it obscures them
+    raise $w.back $w.btnrow ; raise $w.exit $w.btnrow ; raise $w.next $w.btnrow
+    grid columnconfigure $w.btnrow 0 -weight 1 -uniform b
+    grid columnconfigure $w.btnrow 1 -weight 1 -uniform b
+    grid columnconfigure $w.btnrow 2 -weight 1 -uniform b
     grid rowconfigure $w $r -weight 1
     incr r
     grid $w.rev  -row $r -column 0 -columnspan 4 -pady 4 -sticky s
@@ -2198,10 +2310,34 @@ proc aescans_bt_psd { w } {
         # minimum does not recover, so measurement ripple does not trigger this.
         set dipthr 0.5
         if {[dict exists $c dip_recovery_db]} { set dipthr [dict get $c dip_recovery_db] }
+        # linear least-squares fit over the sweep detrends the cable's natural insertion-
+        # loss tilt : a candidate local minimum must sit more than dip_fit_margin_db BELOW
+        # the fit line before the drop/recover depth test runs. Without this, the global
+        # prior/later max search reads normal wideband tilt + end-of-band ripple as a
+        # 90 MHz-wide "dip" (real notches are narrow and fall well below the trend line).
+        set fitmargin 0.5
+        if {[dict exists $c dip_fit_margin_db]} { set fitmargin [dict get $c dip_fit_margin_db] }
+        set sx 0.0 ; set sy 0.0 ; set sxx 0.0 ; set sxy 0.0
+        for {set k 0} {$k < $npts} {incr k} {
+            set xf [lindex $freqs $k] ; set ya [lindex $amps $k]
+            set sx  [expr {$sx  + $xf}]       ; set sy  [expr {$sy  + $ya}]
+            set sxx [expr {$sxx + $xf * $xf}] ; set sxy [expr {$sxy + $xf * $ya}]
+        }
+        set fden [expr {$npts * $sxx - $sx * $sx}]
+        if {$fden != 0} {
+            set fslope [expr {($npts * $sxy - $sx * $sy) / $fden}]
+        } else {
+            set fslope 0.0
+        }
+        set ficept [expr {($sy - $fslope * $sx) / $npts}]
+        puts_log [format "INFO: PSD pair %s linear fit : %.3f %+.5f*f dB (fit margin %.2f dB)" $p $ficept $fslope $fitmargin]
         for {set i 1} {$i < ($npts - 1)} {incr i} {
             set fi [lindex $freqs $i] ; set ai [lindex $amps $i]
             if {$fi > $nfreq} { break }
             if {$ai > [lindex $amps [expr {$i-1}]] || $ai > [lindex $amps [expr {$i+1}]]} { continue }
+            # fit-line gate : skip unless the point is fitmargin below the detrended line
+            set fresid [expr {$ai - ($ficept + $fslope * $fi)}]
+            if {$fresid > -$fitmargin} { continue }
             set prior_max $ai ; set later_max $ai
             for {set k 0} {$k < $i} {incr k} {
                 if {[lindex $amps $k] > $prior_max} { set prior_max [lindex $amps $k] }
@@ -2213,7 +2349,7 @@ proc aescans_bt_psd { w } {
             set recv [expr {$later_max - $ai}]
             set depth [expr {$drop < $recv ? $drop : $recv}]
             if {$depth > $dipthr} {
-                lappend fails [list "PSD pair $p dip" [format "%.1f dB @ %.0f MHz (depth %.1f dB)" $ai $fi $depth] "no dip > $dipthr dB at <= $nfreq MHz"]
+                lappend fails [list "PSD pair $p dip" [format "%.1f dB @ %.0f MHz (depth %.1f dB)" $ai $fi $depth] "no dip > $dipthr dB and > $fitmargin dB below fit at <= $nfreq MHz"]
                 break
             }
         }
@@ -2786,10 +2922,34 @@ proc aescans_ct_psd { w } {
         # minimum does not recover, so measurement ripple does not trigger this.
         set dipthr 0.5
         if {[dict exists $c dip_recovery_db]} { set dipthr [dict get $c dip_recovery_db] }
+        # linear least-squares fit over the sweep detrends the cable's natural insertion-
+        # loss tilt : a candidate local minimum must sit more than dip_fit_margin_db BELOW
+        # the fit line before the drop/recover depth test runs. Without this, the global
+        # prior/later max search reads normal wideband tilt + end-of-band ripple as a
+        # 90 MHz-wide "dip" (real notches are narrow and fall well below the trend line).
+        set fitmargin 0.5
+        if {[dict exists $c dip_fit_margin_db]} { set fitmargin [dict get $c dip_fit_margin_db] }
+        set sx 0.0 ; set sy 0.0 ; set sxx 0.0 ; set sxy 0.0
+        for {set k 0} {$k < $npts} {incr k} {
+            set xf [lindex $freqs $k] ; set ya [lindex $amps $k]
+            set sx  [expr {$sx  + $xf}]       ; set sy  [expr {$sy  + $ya}]
+            set sxx [expr {$sxx + $xf * $xf}] ; set sxy [expr {$sxy + $xf * $ya}]
+        }
+        set fden [expr {$npts * $sxx - $sx * $sx}]
+        if {$fden != 0} {
+            set fslope [expr {($npts * $sxy - $sx * $sy) / $fden}]
+        } else {
+            set fslope 0.0
+        }
+        set ficept [expr {($sy - $fslope * $sx) / $npts}]
+        puts_log [format "INFO: PSD pair %s linear fit : %.3f %+.5f*f dB (fit margin %.2f dB)" $p $ficept $fslope $fitmargin]
         for {set i 1} {$i < ($npts - 1)} {incr i} {
             set fi [lindex $freqs $i] ; set ai [lindex $amps $i]
             if {$fi > $nfreq} { break }
             if {$ai > [lindex $amps [expr {$i-1}]] || $ai > [lindex $amps [expr {$i+1}]]} { continue }
+            # fit-line gate : skip unless the point is fitmargin below the detrended line
+            set fresid [expr {$ai - ($ficept + $fslope * $fi)}]
+            if {$fresid > -$fitmargin} { continue }
             set prior_max $ai ; set later_max $ai
             for {set k 0} {$k < $i} {incr k} {
                 if {[lindex $amps $k] > $prior_max} { set prior_max [lindex $amps $k] }
@@ -2801,7 +2961,7 @@ proc aescans_ct_psd { w } {
             set recv [expr {$later_max - $ai}]
             set depth [expr {$drop < $recv ? $drop : $recv}]
             if {$depth > $dipthr} {
-                lappend fails [list "PSD pair $p dip" [format "%.1f dB @ %.0f MHz (depth %.1f dB)" $ai $fi $depth] "no dip > $dipthr dB at <= $nfreq MHz"]
+                lappend fails [list "PSD pair $p dip" [format "%.1f dB @ %.0f MHz (depth %.1f dB)" $ai $fi $depth] "no dip > $dipthr dB and > $fitmargin dB below fit at <= $nfreq MHz"]
                 break
             }
         }
