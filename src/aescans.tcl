@@ -41,7 +41,7 @@ set DEBUG_LOG_FILE_ENABLE 0
 global PVADATA_DIR
 set PVADATA_DIR /home/apptronik/Sifos/AESCANS/pvadata
 global PVASCRIPTS_DIR
-set PVASCRIPTS_DIR home/apptronik/Sifos/AESCANS/src
+set PVASCRIPTS_DIR /home/apptronik/Sifos/AESCANS/src
 global AESCANS_IMAGES_DIR
 set AESCANS_IMAGES_DIR /home/apptronik/Sifos/AESCANS/images
 
@@ -234,7 +234,7 @@ set UHPASS_DATA_SCHEMA 2
 # -----------------------------------------------------------------------------------------------
 # AESCANS script revision
 global AESCANS_SCRIPT_REV
-set AESCANS_SCRIPT_REV 0.72
+set AESCANS_SCRIPT_REV 0.80
 
 # Number of link/re-link repetitions at EACH speed x master/slave x MDI/MDI-X configuration
 # (Phase 1 repetitive link test). 100% of links must succeed or the link test FAILS and
@@ -253,6 +253,18 @@ global DUT_TYPE_CABLE
 set DUT_TYPE_CABLE      "System Cable"
 global DUT_TYPE_CUSTOM
 set DUT_TYPE_CUSTOM     "Custom Test"
+
+# STEP 1 system component barcodes (scanned once at startup)
+global aescans_sys_employee   ; set aescans_sys_employee ""
+global aescans_sys_robot      ; set aescans_sys_robot ""
+global aescans_sys_rcm        ; set aescans_sys_rcm ""
+global aescans_sys_head       ; set aescans_sys_head ""
+global aescans_sys_left_arm   ; set aescans_sys_left_arm ""
+global aescans_sys_right_arm  ; set aescans_sys_right_arm ""
+global aescans_sys_left_leg   ; set aescans_sys_left_leg ""
+global aescans_sys_right_leg  ; set aescans_sys_right_leg ""
+global aescans_sys_left_foot  ; set aescans_sys_left_foot ""
+global aescans_sys_right_foot ; set aescans_sys_right_foot ""
 
 # Custom Test configuration defaults (STEP 2 custom page)
 global aescans_cust_include_link ; set aescans_cust_include_link 1
@@ -941,6 +953,142 @@ proc reset_test {} {
 }
 
 #----------------------------------------------------------------------------------------------
+puts_log "DEBUG: aescans_system_scan_dialog{...} procedure"
+# -----------------------------------------------------------------------------------------------
+# Name : aescans_system_scan_dialog
+# Description : STEP 1 startup page - scan the relevant system component barcodes for the
+#               robot under service. Shown once at AESCANS launch; "Test Next DUT" returns
+#               to STEP 2 (test type selection), not here. All fields are optional - scan
+#               whichever components are relevant to the session.
+# Parmmeters : none (values stored in aescans_sys_* globals and logged on Next)
+# Returns : 0 = Exit | 1 = Next
+# -----------------------------------------------------------------------------------------------
+proc aescans_system_scan_dialog {} {
+    global AESCANS_SCRIPT_REV AESCANS_IMAGES_DIR aescans_next
+    global aescans_sys_employee aescans_sys_robot aescans_sys_rcm aescans_sys_head
+    global aescans_sys_left_arm aescans_sys_right_arm
+    global aescans_sys_left_leg aescans_sys_right_leg aescans_sys_left_foot aescans_sys_right_foot
+
+    set w [toplevel .[clock seconds]]
+    wm geometry $w "1060x760+30+20"
+    wm title $w "AESCANS - System Component Barcodes"
+
+    catch {font delete w.yfont1} ; font create w.yfont1 -family Verdana -size 14 -weight bold
+    catch {font delete w.yfont2} ; font create w.yfont2 -family Verdana -size 12
+    catch {font delete w.yfont2b} ; font create w.yfont2b -family Verdana -size 12 -weight bold
+    catch {font delete w.yfont3} ; font create w.yfont3 -family Verdana -size 10
+
+    frame $w.f0 -bg gray94
+    place $w.f0 -x 0 -y 0 -relwidth 1 -relheight 1
+
+    label $w.hdr -text "STEP 1. Scan System Component Barcodes" -bg gray80 -height 2 -relief ridge -borderwidth 1 -font w.yfont1
+    grid $w.hdr -row 0 -column 0 -columnspan 4 -sticky news -padx 12 -pady 6
+
+    # scanner image, if available
+    if {![catch {image create photo w.yimg1 -file [file join $AESCANS_IMAGES_DIR scanner.png]}]} {
+        label $w.scanpic -image w.yimg1 -bg gray94
+        grid $w.scanpic -row 1 -column 0 -rowspan 8 -padx {24 8} -pady 4 -sticky n
+    }
+
+    label $w.note -text "Scan the barcodes relevant to this session (leave others blank)" -bg gray94 -font w.yfont3 -fg gray40
+    grid $w.note -row 1 -column 1 -columnspan 3 -sticky w -pady {0 6}
+
+    set fields {
+        {employee   "Employee # (optional) :" aescans_sys_employee}
+        {robot      "Robot Barcode :"       aescans_sys_robot}
+        {rcm        "RCM Barcode :"         aescans_sys_rcm}
+        {head       "Head Barcode :"        aescans_sys_head}
+        {left_arm   "Left Arm Barcode :"    aescans_sys_left_arm}
+        {right_arm  "Right Arm Barcode :"   aescans_sys_right_arm}
+        {left_leg   "Left Leg Barcode :"    aescans_sys_left_leg}
+        {right_leg  "Right Leg Barcode :"   aescans_sys_right_leg}
+        {left_foot  "Left Foot Barcode :"   aescans_sys_left_foot}
+        {right_foot "Right Foot Barcode :"  aescans_sys_right_foot}
+    }
+    set r 2
+    foreach f $fields {
+        set tag [lindex $f 0] ; set lbl [lindex $f 1] ; set var [lindex $f 2]
+        label $w.l_$tag -text $lbl -bg gray94 -anchor e -font w.yfont2
+        entry $w.e_$tag -textvar $var -bg lightyellow -relief sunken -borderwidth 2 -font w.yfont2 -width 34
+        grid $w.l_$tag -row $r -column 1 -sticky e -padx 8 -pady 5
+        grid $w.e_$tag -row $r -column 2 -sticky w -pady 5
+        incr r
+    }
+
+    # format examples, grayed
+    label $w.ex_employee -text "(ex. 2625855)" -bg gray94 -fg gray55 -font w.yfont3
+    label $w.ex_robot    -text "(ex. A2-088)"  -bg gray94 -fg gray55 -font w.yfont3
+    grid $w.ex_employee -row 2 -column 3 -sticky w -padx 8
+    grid $w.ex_robot    -row 3 -column 3 -sticky w -padx 8
+
+    # validation : employee optional but 7 digits when present ; robot must start A#-###
+    proc aescans_sys_validate { w } {
+        global aescans_sys_employee aescans_sys_robot
+        if {![winfo exists $w.next]} { return }
+        set ok 1
+        set e [string trim $aescans_sys_employee]
+        if {$e ne "" && ![regexp {^\d{7}$} $e]} {
+            $w.e_employee configure -bg "#FFD6D6" ; set ok 0
+        } else {
+            $w.e_employee configure -bg lightyellow
+        }
+        set rb [string trim $aescans_sys_robot]
+        if {$rb ne "" && ![regexp {^A\d-\d{3}} $rb]} {
+            $w.e_robot configure -bg "#FFD6D6" ; set ok 0
+        } else {
+            $w.e_robot configure -bg lightyellow
+        }
+        $w.next configure -state [expr {$ok ? "normal" : "disabled"}]
+    }
+    bind $w.e_employee <KeyRelease> [list aescans_sys_validate $w]
+    bind $w.e_robot    <KeyRelease> [list aescans_sys_validate $w]
+
+    # nav : first screen - no Back
+    frame $w.btnrow -bg gray94
+    grid $w.btnrow -row $r -column 0 -columnspan 4 -sticky sew -pady 14
+    button $w.exit -text "Exit"    -command {set aescans_next 0} -height 1 -width 9 -font w.yfont2
+    button $w.next -text "Next  >" -command {set aescans_next 1} -height 1 -width 9 -font w.yfont2
+    grid $w.exit -in $w.btnrow -row 0 -column 1
+    grid $w.next -in $w.btnrow -row 0 -column 2 -sticky e -padx 40
+    grid columnconfigure $w.btnrow 0 -weight 1 -uniform y
+    grid columnconfigure $w.btnrow 1 -weight 1 -uniform y
+    grid columnconfigure $w.btnrow 2 -weight 1 -uniform y
+    grid rowconfigure $w $r -weight 1
+
+    incr r
+    label $w.rev -text "AESCANS Rev: $AESCANS_SCRIPT_REV" -bg gray94 -font w.yfont3
+    grid $w.rev -row $r -column 0 -columnspan 4 -pady 4 -sticky s
+
+    # scanner sends Enter after each code : advance focus to the next empty field
+    for {set i 0} {$i < [llength $fields]} {incr i} {
+        set tag [lindex [lindex $fields $i] 0]
+        if {$i < [llength $fields] - 1} {
+            set ntag [lindex [lindex $fields [expr {$i+1}]] 0]
+            bind $w.e_$tag <Return> [list focus $w.e_$ntag]
+        } else {
+            bind $w.e_$tag <Return> [list focus $w.next]
+        }
+    }
+
+    aescans_sys_validate $w
+    wm protocol $w WM_DELETE_WINDOW {set aescans_next 0}
+    focus -force $w.e_employee
+
+    set aescans_next 0
+    vwait aescans_next
+    set rc $aescans_next
+
+    font delete w.yfont1 ; font delete w.yfont2 ; font delete w.yfont2b ; font delete w.yfont3
+    catch {image delete w.yimg1}
+    destroy $w
+    if {$rc == 1} {
+        puts_log "INFO: system scan : employee=$aescans_sys_employee robot=$aescans_sys_robot rcm=$aescans_sys_rcm head=$aescans_sys_head"
+        puts_log "INFO: system scan : l_arm=$aescans_sys_left_arm r_arm=$aescans_sys_right_arm l_leg=$aescans_sys_left_leg r_leg=$aescans_sys_right_leg l_foot=$aescans_sys_left_foot r_foot=$aescans_sys_right_foot"
+    }
+    return $rc
+}
+
+#----------------------------------------------------------------------------------------------
 puts_log "DEBUG: aescans_dut_select_dialog{...} procedure"
 # -----------------------------------------------------------------------------------------------
 # Name : aescans_dut_select_dialog
@@ -1007,7 +1155,7 @@ proc aescans_dut_select_dialog {} {
     label $w.spacer1 -text " " -bg gray94 -height 1 -font w.sfont3
 
     # ---- DUT type selection ----
-    label $w.dut_prompt -text "STEP 1. Select Network Phy Test Type" -bg gray80 -height 2 -relief ridge -borderwidth 1 -font w.sfont1
+    label $w.dut_prompt -text "STEP 2. Select Network Phy Test Type" -bg gray80 -height 2 -relief ridge -borderwidth 1 -font w.sfont1
 
     radiobutton $w.rb1 -text $DUT_TYPE_BOARD  -variable aescans_dut_type -value $DUT_TYPE_BOARD  -bg gray94 -font w.sfont2
     radiobutton $w.rb2 -text $DUT_TYPE_CABLE  -variable aescans_dut_type -value $DUT_TYPE_CABLE  -bg gray94 -font w.sfont2
@@ -1238,7 +1386,7 @@ proc aescans_board_info_dialog {} {
 
     global AESCANS_BOARD_TYPES
 
-    label $w.hdr -text "STEP 2. System Board Info" -bg gray80 -height 2 -relief ridge -borderwidth 1 -font w.bfont1
+    label $w.hdr -text "STEP 3. System Board Info" -bg gray80 -height 2 -relief ridge -borderwidth 1 -font w.bfont1
 
     # boards photo at top of page
     label $w.boards_pic -image w.bimg0 -bg gray94
@@ -1605,7 +1753,7 @@ proc aescans_cable_select_dialog {} {
     frame $w.f0 -bg gray94
     grid $w.f0 -row 0 -column 0 -rowspan 40 -columnspan 4 -sticky news
 
-    label $w.hdr -text "STEP 2. Select System Cable" -bg gray80 -height 2 -relief ridge -borderwidth 1 -font w.cfont1
+    label $w.hdr -text "STEP 3. Select System Cable" -bg gray80 -height 2 -relief ridge -borderwidth 1 -font w.cfont1
     grid $w.hdr -row 0 -column 0 -columnspan 4 -sticky news -padx 12 -pady 6
     set dmrow [aescans_demo_banner_grid $w 1 4]
 
@@ -1831,7 +1979,7 @@ proc aescans_setup_verify_dialog { mode } {
     frame $w.f0 -bg gray94
     grid $w.f0 -row 0 -column 0 -rowspan 9 -columnspan 4 -sticky news
 
-    label $w.hdr -text "STEP 3. Test Setup Verification" -bg gray80 -height 2 -relief ridge -borderwidth 1 -font w.sfont1
+    label $w.hdr -text "STEP 4. Test Setup Verification" -bg gray80 -height 2 -relief ridge -borderwidth 1 -font w.sfont1
     grid $w.hdr -row 0 -column 0 -columnspan 4 -sticky news -padx 12 -pady 6
     set dmrow [aescans_demo_banner_grid $w 1 4]
 
@@ -2158,7 +2306,8 @@ proc aescans_ts_row  {} { return [clock format [clock seconds] -format "%Y-%m-%d
 # elapsed-time ticker : call inside per-pair / per-cycle loops so the Elapsed display
 # does not freeze during long instrument measurements
 proc aescans_rt_elapsed { w } {
-    global aescans_rt_t_start
+    global aescans_rt_t_start AESCANS_CONSOLE
+    if {[info exists AESCANS_CONSOLE] && $AESCANS_CONSOLE} { update ; return }
     if {[info exists aescans_rt_t_start] && [winfo exists $w.prog.elapsed]} {
         $w.prog.elapsed configure -text "Elapsed: [expr {[clock seconds] - $aescans_rt_t_start}] s"
     }
@@ -3765,7 +3914,7 @@ proc aescans_custom_config_dialog {} {
     place $w.f0 -x 0 -y 0 -relwidth 1 -relheight 1
 
     set r 0
-    label $w.hdr -text "STEP 2. Custom Test Configuration" -bg gray80 -height 2 -relief ridge -borderwidth 1 -font w.ufont1
+    label $w.hdr -text "STEP 3. Custom Test Configuration" -bg gray80 -height 2 -relief ridge -borderwidth 1 -font w.ufont1
     grid $w.hdr -row $r -column 0 -columnspan 6 -sticky news -padx 12 -pady 6
     incr r
     if {![aescans_demo_banner_grid $w $r 6]} { incr r -1 }
@@ -4086,7 +4235,7 @@ proc aescans_custom_info_dialog {} {
     place $w.f0 -x 0 -y 0 -relwidth 1 -relheight 1
 
     set r 0
-    label $w.hdr -text "STEP 3. Custom Test Information" -bg gray80 -height 2 -relief ridge -borderwidth 1 -font w.ifont1
+    label $w.hdr -text "STEP 4. Custom Test Information" -bg gray80 -height 2 -relief ridge -borderwidth 1 -font w.ifont1
     grid $w.hdr -row $r -column 0 -columnspan 4 -sticky news -padx 12 -pady 6
     incr r
     if {![aescans_demo_banner_grid $w $r 4]} { incr r -1 }
@@ -4214,7 +4363,7 @@ proc aescans_test_progress_dialog { mode } {
         set aescans_run_number "SIM"
     }
     dict set aescans_bt_data test_number $aescans_run_number
-    puts_log "INFO: STEP4 run number : $aescans_run_number ($mode)"
+    puts_log "INFO: STEP5 run number : $aescans_run_number ($mode)"
     if {$mode eq "board"} {
         set test_title "AESCANS - Board Test"
         set dut_line "Test # $aescans_run_number      Part Number: $aescans_part_number      Serial Number: $aescans_serial_number"
@@ -4324,7 +4473,7 @@ proc aescans_test_progress_dialog { mode } {
         }
         set fail_idx_list [lsort -integer $fail_idx_list]
     }
-    puts_log "INFO: STEP4 ($mode) sim run $aescans_sim_run_count plan=[expr {$sim_fail ? "FAIL steps ($fail_idx_list)" : "PASS"}]"
+    puts_log "INFO: STEP5 ($mode) sim run $aescans_sim_run_count plan=[expr {$sim_fail ? "FAIL steps ($fail_idx_list)" : "PASS"}]"
     }
 
     # ---- window : created once, contents rebuilt per run ----
@@ -4369,7 +4518,7 @@ proc aescans_test_progress_dialog { mode } {
     label $w.prog.banner -image timg_running -bg gray94
     grid $w.prog.banner -row 0 -column 0 -columnspan 3 -pady 6
 
-    label $w.prog.hdr -text "STEP 4. $test_title    Rev: $AESCANS_SCRIPT_REV" -bg gray80 -height 2 -relief ridge -borderwidth 1 -font tfont1
+    label $w.prog.hdr -text "STEP 5. $test_title    Rev: $AESCANS_SCRIPT_REV" -bg gray80 -height 2 -relief ridge -borderwidth 1 -font tfont1
     grid $w.prog.hdr -row 1 -column 0 -columnspan 3 -sticky news -padx 12 -pady 4
     set dmrow [aescans_demo_banner_grid $w.prog 2 3]
 
@@ -4492,7 +4641,7 @@ proc aescans_test_progress_dialog { mode } {
                 set eng [lindex $entry 2]
                 $w.prog.steps.s$i configure -text "RUNNING" -fg "#1B62A8"
                 $w.prog.status configure -text "Iteration $it - Step [expr {$i+1}]/$nsteps : $lbl"
-                puts_log "INFO: STEP4 CUSTOM it$it step [expr {$i+1}]/$nsteps : $lbl"
+                puts_log "INFO: STEP5 CUSTOM it$it step [expr {$i+1}]/$nsteps : $lbl"
                 update
                 if {[catch {$eng $w} res]} {
                     set res [dict create status FAIL fails [list [list $lbl "engine error: $res" "step completes"]]]
@@ -4505,7 +4654,7 @@ proc aescans_test_progress_dialog { mode } {
                 }
                 foreach f [dict get $res fails] {
                     lappend fail_list [list "it$it : [expr {$i+1}]. $lbl" [lindex $f 0] [lindex $f 1] [lindex $f 2]]
-                    puts_log "INFO: STEP4 CUSTOM it$it FAIL : [lindex $f 0] = [lindex $f 1] (criteria: [lindex $f 2])"
+                    puts_log "INFO: STEP5 CUSTOM it$it FAIL : [lindex $f 0] = [lindex $f 1] (criteria: [lindex $f 2])"
                 }
                 set aescans_bt_fail_count [llength $fail_list]
                 if {$st eq "FAIL"} {
@@ -4546,7 +4695,7 @@ proc aescans_test_progress_dialog { mode } {
                     flush $cu_fh
                 }
             }
-            puts_log "INFO: STEP4 CUSTOM it$it result=$it_overall fails=$it_nf"
+            puts_log "INFO: STEP5 CUSTOM it$it result=$it_overall fails=$it_nf"
         }
         if {$cu_fh ne ""} {
             catch {close $cu_fh}
@@ -4562,7 +4711,7 @@ proc aescans_test_progress_dialog { mode } {
         catch {aescans_bt_phy_reset $AESCANS_TEST_PORT}
         # Results button + result screen context
         dict set aescans_bt_data results_file [file join $cu_sub $cu_fname]
-        if {$aescans_cust_stop} { puts_log "INFO: STEP4 CUSTOM stopped by S key after iteration $it" }
+        if {$aescans_cust_stop} { puts_log "INFO: STEP5 CUSTOM stopped by S key after iteration $it" }
         set dut_line "$dut_line\nIterations: $it run    PASS: $cu_pass    FAIL: $cu_fail    Results: $cu_fname"
     } elseif {$real_mode} {
         # ================= REAL instrument engine (SIMULATE 0) =================
@@ -4577,7 +4726,7 @@ proc aescans_test_progress_dialog { mode } {
             set eng  [lindex $entry 2]
             $w.prog.steps.s$i configure -text "RUNNING" -fg "#1B62A8"
             $w.prog.status configure -text "Step [expr {$i+1}]/$nsteps : $lbl"
-            puts_log "INFO: STEP4 REAL ($mode) step [expr {$i+1}]/$nsteps : $lbl"
+            puts_log "INFO: STEP5 REAL ($mode) step [expr {$i+1}]/$nsteps : $lbl"
             update
             if {[catch {$eng $w} res]} {
                 set res [dict create status FAIL fails [list [list $lbl "engine error: $res" "step completes"]]]
@@ -4590,7 +4739,7 @@ proc aescans_test_progress_dialog { mode } {
             }
             foreach f [dict get $res fails] {
                 lappend fail_list [list "[expr {$i+1}]. $lbl" [lindex $f 0] [lindex $f 1] [lindex $f 2]]
-                puts_log "INFO: STEP4 REAL FAIL : [lindex $f 0] = [lindex $f 1] (criteria: [lindex $f 2])"
+                puts_log "INFO: STEP5 REAL FAIL : [lindex $f 0] = [lindex $f 1] (criteria: [lindex $f 2])"
             }
             set aescans_bt_fail_count [llength $fail_list]
             if {$st eq "FAIL"} {
@@ -4616,7 +4765,7 @@ proc aescans_test_progress_dialog { mode } {
         set fval     [lindex $entry 5]
         $w.prog.steps.s$i configure -text "RUNNING" -fg "#1B62A8"
         $w.prog.status configure -text "Step [expr {$i+1}]/$nsteps : $lbl"
-        puts_log "INFO: STEP4 ($mode) step [expr {$i+1}]/$nsteps : $lbl"
+        puts_log "INFO: STEP5 ($mode) step [expr {$i+1}]/$nsteps : $lbl"
         update
         set ticks [expr {$secs * 10}]
         for {set t 0} {$t < $ticks} {incr t} {
@@ -4639,7 +4788,7 @@ proc aescans_test_progress_dialog { mode } {
             $w.prog.steps.s$i configure -text "FAIL" -fg "#C22020"
             set overall FAIL
             lappend fail_list [list "[expr {$i+1}]. $lbl" $meas $fval $criteria]
-            puts_log "INFO: STEP4 ($mode) FAIL at step [expr {$i+1}] : $meas = $fval (criteria: $criteria)"
+            puts_log "INFO: STEP5 ($mode) FAIL at step [expr {$i+1}] : $meas = $fval (criteria: $criteria)"
         } elseif {$overall eq "FAIL" && $i == ($nsteps-1)} {
             $w.prog.steps.s$i configure -text "FAIL" -fg "#C22020"
         } else {
@@ -4650,7 +4799,7 @@ proc aescans_test_progress_dialog { mode } {
     }
     if {$aescans_test_abort} { set overall ABORTED }
     set elapsed [expr {[clock seconds] - $t_start}]
-    puts_log "INFO: STEP4 ($mode) result=$overall elapsed=${elapsed}s"
+    puts_log "INFO: STEP5 ($mode) result=$overall elapsed=${elapsed}s"
 
     # ---- auto-transition : result screen in the same window ----
     place forget $w.prog
@@ -4759,6 +4908,187 @@ puts_log "DEBUG: main{...}"
 # -----------------------------------------------------------------------------------------------
 # SIFOS RX Power Script
 # TODO JCM make a main procedure and pass in a list of globals 
+# ================================================================================================
+# AESCANS CONSOLE MODE (no Tk GUI)
+# ------------------------------------------------------------------------------------------------
+# Launch modes for aescans.tcl (one script, two faces):
+#     -c | --console : run headless from ::argv (set by aescans_console.sh, or manually:
+#                      set ::argv {-c board -n <serial> ...} ; source .../aescans.tcl)
+#     -g | --gui     : launch the Tk GUI explicitly
+#     neither flag   : launch the Tk GUI (default)
+# Usage:
+#     board|cable  -n <serial> [-a assembly#] [-j netport] [-p data_path] [-v]
+#     custom                          (not yet supported in console mode)
+#     --version                       print version and exit
+#     -? | -h | --help                version + argument help
+# Options:
+#     -n | --number <serial>    RCM / board / cable serial number (required)
+#     -a | --assembly <apn>     assembly (part or cable) number
+#     -j | --netport <p>        board network port (J49..) for file naming / CSV column
+#     -p | --path <dir>         override the pvadata output directory
+#     -v | --verbose            per-step progress on stdout
+# Output (stdout):  RESULT: PASS|FAIL   and   TEST_TIME: <n> s
+# Exit codes (bash standard):  0 = PASS   1 = FAIL   2 = usage / environment error
+# ================================================================================================
+global AESCANS_CONSOLE
+set AESCANS_CONSOLE 0
+
+proc aescans_console_usage {} {
+    global AESCANS_SCRIPT_REV
+    puts "AESCANS Rev $AESCANS_SCRIPT_REV - Apptronik EtherCAT Sifos Cable And Network Scan (console mode)"
+    puts ""
+    puts "usage: aescans_console.sh <board|cable> \[options\]"
+    puts "       (aescans.tcl launch modes: -c/--console = headless, -g/--gui = GUI;"
+    puts "        with neither flag the GUI launches)"
+    puts ""
+    puts "  -c, --console            run headless (no Tk GUI)"
+    puts "  -g, --gui                launch the GUI (default when no mode flag given)"
+    puts "  -n, --number <serial>    RCM / board / cable serial number (required;"
+    puts "                           may also be given as a bare positional argument)"
+    puts "  -a, --assembly <apn>     assembly (part or cable) number     default: CONSOLE"
+    puts "  -j, --netport <Jxx>      board network port for file naming and results CSV"
+    puts "  -p, --path <dir>         data output directory               default: pvadata"
+    puts "  -v, --verbose            per-step progress on stdout"
+    puts "      --version            print version and exit"
+    puts "  -?, -h, --help           this help"
+    puts ""
+    puts "output : RESULT: PASS|FAIL and TEST_TIME: <n> s"
+    puts "exit   : 0 = PASS   1 = FAIL   2 = usage / environment error"
+}
+
+proc aescans_console_main { arglist } {
+    global AESCANS_CONSOLE AESCANS_SCRIPT_REV AESCANS_TEST_PORT PVADATA_DIR
+    global SIMULATE aescans_bt_data aescans_bt_fail_count aescans_run_number
+    global aescans_part_number aescans_serial_number aescans_network_port
+    global aescans_cable_number aescans_cable_id aescans_test_abort
+    set AESCANS_CONSOLE 1
+
+    # ---- help / version-only invocations ----
+    if {[lindex $arglist 0] in {-? -h --help}} {
+        aescans_console_usage
+        exit 0
+    }
+    if {[lindex $arglist 0] eq "--version"} {
+        puts "AESCANS Rev $AESCANS_SCRIPT_REV"
+        exit 0
+    }
+
+    # ---- parse ----
+    set mode [lindex $arglist 0]
+    set serial ""
+    set number ""
+    set netport ""
+    set verbose 0
+    set positional {}
+    for {set i 1} {$i < [llength $arglist]} {incr i} {
+        set a [lindex $arglist $i]
+        switch -exact -- $a {
+            -n - --number   { incr i ; set serial [lindex $arglist $i] }
+            -a - --assembly { incr i ; set number [lindex $arglist $i] }
+            -j - --netport  { incr i ; set netport [lindex $arglist $i] }
+            -p - --path     { incr i ; set PVADATA_DIR [lindex $arglist $i] }
+            -v - --verbose  { set verbose 1 }
+            --version       { puts "AESCANS Rev $AESCANS_SCRIPT_REV" ; exit 0 }
+            -? - -h - --help { aescans_console_usage ; exit 0 }
+            default         { lappend positional $a }
+        }
+    }
+    # bare positionals accepted for convenience : first = serial, second = assembly
+    if {$serial eq "" && [llength $positional]} { set serial [lindex $positional 0] }
+    if {$number eq "" && [llength $positional] > 1} { set number [lindex $positional 1] }
+
+    if {$mode ni {board cable custom} || $serial eq ""} {
+        aescans_console_usage
+        exit 2
+    }
+    if {$mode eq "custom"} {
+        puts "ERROR: custom test type is not yet supported in console mode (GUI only)"
+        exit 2
+    }
+    if {$SIMULATE} {
+        puts "ERROR: Sifos instrument not reachable or in demo mode - console mode requires a live instrument"
+        exit 2
+    }
+
+    # ---- stage identity globals the engines and stores expect ----
+    if {$mode eq "board"} {
+        set aescans_serial_number $serial
+        set aescans_part_number   [expr {$number ne "" ? $number : "CONSOLE"}]
+        set aescans_network_port  $netport
+        set steps {
+            {"Instrument connection check"                  aescans_bt_conncheck}
+            {"Link test - 10 cycles @ 100 Mbps Full Duplex" aescans_bt_link_test}
+            {"SNR - pairs 2 & 3"                            aescans_bt_snr}
+            {"PSD - pairs 2 & 3 (1-100 MHz)"                aescans_bt_psd}
+            {"Rx Power - pairs 2 & 3"                       aescans_bt_rxpwr}
+            {"Evaluate & store results"                     aescans_bt_store}
+        }
+    } else {
+        set aescans_cable_id     $serial
+        set aescans_cable_number [expr {$number ne "" ? $number : "CONSOLE"}]
+        set steps {
+            {"Instrument connection check"          aescans_bt_conncheck}
+            {"Link test - 10 auto-negotiated cycles" aescans_ct_link_test}
+            {"SNR - pairs 1-4"                      aescans_ct_snr}
+            {"PSD - pairs 1-4 (1-100 MHz)"          aescans_ct_psd}
+            {"Echo - pairs 1-4"                     aescans_ct_echo}
+            {"Crosstalk - cross pairs 1-4"          aescans_ct_xtalk}
+            {"Rx Power - pairs 1-4"                 aescans_ct_rxpwr}
+            {"Skew - pairs 1-4"                     aescans_ct_skew}
+            {"Evaluate & store results"             aescans_ct_store}
+        }
+    }
+
+    file mkdir $PVADATA_DIR
+    set aescans_test_abort 0
+    set aescans_bt_data [dict create]
+    set aescans_bt_fail_count 0
+    set aescans_run_number [aescans_next_run_number]
+    dict set aescans_bt_data test_number $aescans_run_number
+
+    if {$verbose} {
+        puts "AESCANS Rev $AESCANS_SCRIPT_REV : console $mode test"
+        puts "  serial=$serial  number=[expr {$number ne {} ? $number : {CONSOLE}}]  test#=$aescans_run_number  port=$AESCANS_TEST_PORT  data=$PVADATA_DIR"
+    }
+
+    # ---- run ----
+    set t0 [clock seconds]
+    set fail_list {}
+    set nsteps [llength $steps]
+    set i 0
+    foreach entry $steps {
+        incr i
+        set lbl [lindex $entry 0]
+        set eng [lindex $entry 1]
+        if {$verbose} { puts -nonewline [format "  step %d/%d %-46s : " $i $nsteps $lbl] ; flush stdout }
+        if {[catch {$eng ""} res]} {
+            set res [dict create status FAIL fails [list [list $lbl "engine error: $res" "step completes"]]]
+        }
+        foreach f [dict get $res fails] {
+            lappend fail_list [list "$i. $lbl" [lindex $f 0] [lindex $f 1] [lindex $f 2]]
+        }
+        set aescans_bt_fail_count [llength $fail_list]
+        if {$verbose} { puts [dict get $res status] }
+    }
+    set elapsed [expr {[clock seconds] - $t0}]
+
+    # ---- report ----
+    set overall [expr {[llength $fail_list] ? "FAIL" : "PASS"}]
+    if {[llength $fail_list]} {
+        puts "FAILURES:"
+        foreach f $fail_list {
+            puts "  [lindex $f 0] : [lindex $f 1] = [lindex $f 2]  (criteria: [lindex $f 3])"
+        }
+    }
+    if {[dict exists $aescans_bt_data results_file]} {
+        puts "RESULTS_FILE: [dict get $aescans_bt_data results_file]"
+    }
+    puts "RESULT: $overall"
+    puts "TEST_TIME: $elapsed s"
+    # bash standard : 0 = success (PASS), 1 = failure (FAIL)
+    exit [expr {$overall eq "PASS" ? 0 : 1}]
+}
+
 puts_log ""
 puts_log "INFO: Starting AESCANS - Apptronik EtherCAT Sifos Cable And Network Scan  Rev: $AESCANS_SCRIPT_REV"
 puts_log "------------------------------------------------------"
@@ -4769,16 +5099,59 @@ set pva_check  [pva_exists $SIFOS_INSTRUMENT_IP_ADDRESS]
 puts_log "DEBUG: Sifos Startup Ping Check : $ping_check"
 puts_log "DEBUG: Sifos Startup PVA Check  : $pva_check"
 
+# ---- launch mode dispatch : -c/--console runs headless, -g/--gui (or nothing) opens the GUI ----
+# ::argv is set by aescans_console.sh, or manually before source. Bare test-type argv
+# (e.g. "board -n <sn>") is also accepted as an implicit console request for compatibility.
+set aescans_console_req 0
+set aescans_gui_req 0
+set aescans_argv_rest {}
+if {[info exists ::argv]} {
+    foreach aescans_a $::argv {
+        switch -exact -- $aescans_a {
+            -c - --console { set aescans_console_req 1 }
+            -g - --gui     { set aescans_gui_req 1 }
+            default        { lappend aescans_argv_rest $aescans_a }
+        }
+    }
+}
+if {$aescans_console_req && $aescans_gui_req} {
+    puts "ERROR: -c/--console and -g/--gui are mutually exclusive"
+    exit 2
+}
+if {$aescans_console_req || \
+    ([llength $aescans_argv_rest] > 0 && !$aescans_gui_req && \
+     [lindex $aescans_argv_rest 0] in {board cable custom --version -? -h --help})} {
+    if { $ping_check ne $RET_OK } { set SIMULATE 1 }
+    aescans_console_main $aescans_argv_rest
+    # aescans_console_main exits the shell; no fall-through to the GUI
+}
+if {$aescans_gui_req && [llength $aescans_argv_rest]} {
+    puts_log "INFO: GUI mode requested - extra arguments ignored: $aescans_argv_rest"
+}
+
+# Instrument unreachable is no longer fatal : AESCANS falls back to SIMULATION mode so the
+# GUI and test flow can be exercised without hardware (real engines stay gated by SIMULATE).
 if { $ping_check ne $RET_OK } {
-    tk_messageBox -type ok -default ok -icon error -title $FATAL_ERROR -detail $SIFOS_EXIST_ERR_MSG -message "Fatal Error Number: $SIFOS_EXIST_ERR" 
-    close_log 
-    exit
+    set SIMULATE 1
+    puts_log "WARNING: Sifos instrument not reachable - starting AESCANS in SIMULATION mode"
+    tk_messageBox -type ok -default ok -icon warning -title "AESCANS - Simulation Mode" \
+        -message "Sifos instrument not communicating." \
+        -detail "AESCANS will start in SIMULATION mode: full GUI flow, simulated test results, no instrument data. Check Sifos power / Ethernet / demo mode and re-source for real testing."
+}
+
+# -----------------------------------------------------------------------------------------------
+# STEP 1 : system component barcode scan - startup only. "Test Next DUT" returns to STEP 2
+# (test type selection), never back here.
+# -----------------------------------------------------------------------------------------------
+if {![aescans_system_scan_dialog]} {
+    puts "AESCANS exited. Shell remains active - source the script again to restart."
+    return
 }
 
 # -----------------------------------------------------------------------------------------------
 # AESCANS entry page : select the Device Under Test type before the test loop
 # -----------------------------------------------------------------------------------------------
-# ---- STEP 1 <-> STEP 2 navigation loop : Back on a STEP 2 page returns to DUT select ----
+# ---- STEP 2 <-> STEP 3 navigation loop : Back on a STEP 3 page returns to DUT select ----
 set aescans_flow done
 while {1} {
     if {![aescans_dut_select_dialog]} {
@@ -4835,7 +5208,7 @@ while {1} {
         }
         puts "=============================================================="
         set test_result [aescans_test_progress_dialog $test_mode]
-        puts_log "INFO: AESCANS STEP4 dialog returned : $test_result"
+        puts_log "INFO: AESCANS STEP5 dialog returned : $test_result"
         if {$test_mode eq "custom"} {
             # auto-increment the test number for the next run of this test name
             incr aescans_cust_test_num

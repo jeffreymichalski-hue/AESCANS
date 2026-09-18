@@ -1,0 +1,31 @@
+Todo List
+----------
+x Sifos RFQ and email
+- Finish scan of the Digital Splitter
+- Finish Scan of the PMU Boards
+- AESCANS program modification
+   
+   - Add apollo robot #
+   - Add RCM #
+   - Add Operator ID scan
+   - Add Abort Message
+   - Add Spine JSON Export 
+   - Serial number retrieval scripts
+   - Remoteable interface for manufacturing checkout
+   - Increase limits for longer cables
+   - During the continuous test need to add immediate indicator an error has occurred
+   - During the continuous link test need to add the link status, speed and time textboxes 
+
+
+
+- Complete on robot RCM test procedure
+- A2-99 Rescan after rework
+- A2-82 Rework Inventory
+- A2-82 Rescan 
+
+
+- Add to Grafana Sifo ECAT Analysis 30 day ordered list of the robots with the highest number of ECAT issues
+
+- Replace 48V power supply 
+- Replace power supply in C3I 
+
