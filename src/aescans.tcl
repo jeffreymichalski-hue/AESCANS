@@ -21,12 +21,15 @@
 # Original     Rev 0.17 JCM 8/2026 AESCANS for Apptronik Apollo 2 on Ubuntu Linux
 #------------------------------------------------------------------------------------------------
 
-puts "Running AESCANS - Apptronik EtherCAT Sifos Cable And Network Scan"
-
 # -----------------------------------------------------------------------------------------------
 # Load Tk for the GUI. The Sifos PSA/PVA TCL shell is tclsh-based and does not preload Tk.
 # ttk is used by the progress bar.
 # -----------------------------------------------------------------------------------------------
+# Tk_Init parses ::argv for X11 options and accepts unique prefixes : "-c" becomes
+# "-colormap" and swallows the next word as its value, which segfaults the Sifos-bundled
+# Tk when AESCANS is launched via aescans_console.sh. Hide argv while Tk loads, then restore.
+set aescans_argv_saved [expr {[info exists ::argv] ? $::argv : {}}]
+set ::argv {} ; set ::argc 0
 if { [catch {package require Tk} tk_err] } {
     puts "FATAL: Unable to load Tk package required for the AESCANS GUI: $tk_err"
     puts "       Verify Tk is installed for this TCL (e.g. apt install tk8.6) and try again."
@@ -35,6 +38,30 @@ if { [catch {package require Tk} tk_err] } {
 catch {package require Ttk}
 # hide the default root window; AESCANS uses its own toplevels
 catch {wm withdraw .}
+set ::argv $aescans_argv_saved ; set ::argc [llength $::argv]
+unset aescans_argv_saved
+
+# ---- early console / quiet detection ------------------------------------------------------
+# Console runs (aescans_console.sh) are quiet unless -d/--debug : startup DEBUG/INFO chatter
+# is suppressed so SPINE sees only the result lines. GUI launches are unaffected.
+# AESCANS-CONSOLE-BEGIN is a marker the wrapper uses to strip the Sifos shell banner.
+global AESCANS_QUIET
+set AESCANS_QUIET 0
+if {[llength $::argv]} {
+    set aescans_early_console [expr {"-c" in $::argv || "--console" in $::argv || \
+        [lindex $::argv 0] in {board cable custom -v --version -? -h --help}}]
+    set aescans_early_verbose [expr {"-d" in $::argv || "--debug" in $::argv}]
+    if {$aescans_early_console && !$aescans_early_verbose} { set AESCANS_QUIET 1 }
+    unset aescans_early_console aescans_early_verbose
+}
+# aescans_out : informational output honouring quiet mode (results/errors use plain puts)
+proc aescans_out { s } {
+    global AESCANS_QUIET
+    if {!$AESCANS_QUIET} { puts $s }
+}
+if {$AESCANS_QUIET} { puts "AESCANS-CONSOLE-BEGIN" ; flush stdout }
+aescans_out "Running AESCANS - Apptronik EtherCAT Sifos Cable And Network Scan"
+
 
 global DEBUG_LOG_FILE_ENABLE
 set DEBUG_LOG_FILE_ENABLE 0 
@@ -137,7 +164,7 @@ proc aescans_probe_instrument {} {
     global SIMULATE AESCANS_DEMO_MODE AESCANS_SIMULATE_OVERRIDE AESCANS_DEMO_OVERRIDE
     global AESCANS_TEST_PORT
     set rc [catch {pva_link_mon $AESCANS_TEST_PORT stat} probe]
-    puts "INFO: instrument probe (rc=$rc) : $probe"
+    aescans_out "INFO: instrument probe (rc=$rc) : $probe"
     # demo markers can arrive as a RESULT or as an ERROR message, from the PVA demo layer
     # ("Not Supported by PSA Test Blades") or a PSA-DEMO shell (replies carrying DEMO)
     set uc [string toupper $probe]
@@ -146,24 +173,24 @@ proc aescans_probe_instrument {} {
     set AESCANS_DEMO_MODE 0
     if {$AESCANS_SIMULATE_OVERRIDE ne ""} {
         set SIMULATE $AESCANS_SIMULATE_OVERRIDE
-        puts "INFO: SIMULATE forced to $SIMULATE by AESCANS_SIMULATE_OVERRIDE"
+        aescans_out "INFO: SIMULATE forced to $SIMULATE by AESCANS_SIMULATE_OVERRIDE"
         if {$demo} { set AESCANS_DEMO_MODE 1 }
     } elseif {$demo} {
         set SIMULATE 1
         set AESCANS_DEMO_MODE 1
-        puts "INFO: Sifos shell is in DEMO mode - SIMULATE 1 (exit, pva_demo OFF + psa <ip> for real tests)"
+        aescans_out "INFO: Sifos shell is in DEMO mode - SIMULATE 1 (exit, pva_demo OFF + psa <ip> for real tests)"
     } elseif {$rc} {
         set SIMULATE 1
-        puts "WARNING: instrument probe failed - SIMULATE 1 (connect with : psa <ip>)"
+        aescans_out "WARNING: instrument probe failed - SIMULATE 1 (connect with : psa <ip>)"
     } else {
         set SIMULATE 0
-        puts "INFO: Sifos live instrument detected - SIMULATE 0 (real test engines active)"
+        aescans_out "INFO: Sifos live instrument detected - SIMULATE 0 (real test engines active)"
     }
     if {$AESCANS_DEMO_OVERRIDE ne ""} {
         set AESCANS_DEMO_MODE $AESCANS_DEMO_OVERRIDE
-        puts "INFO: DEMO MODE banner forced to $AESCANS_DEMO_MODE by AESCANS_DEMO_OVERRIDE"
+        aescans_out "INFO: DEMO MODE banner forced to $AESCANS_DEMO_MODE by AESCANS_DEMO_OVERRIDE"
     }
-    puts "INFO: SIMULATE = $SIMULATE   AESCANS_DEMO_MODE = $AESCANS_DEMO_MODE"
+    aescans_out "INFO: SIMULATE = $SIMULATE   AESCANS_DEMO_MODE = $AESCANS_DEMO_MODE"
 }
 aescans_probe_instrument
 global systemTime
@@ -192,7 +219,7 @@ proc puts_log { log_str } {
         puts $log $log_str
         flush $log
     } else {
-        puts $log_str
+        aescans_out $log_str
     }    
 }    
 
@@ -234,7 +261,7 @@ set UHPASS_DATA_SCHEMA 2
 # -----------------------------------------------------------------------------------------------
 # AESCANS script revision
 global AESCANS_SCRIPT_REV
-set AESCANS_SCRIPT_REV 0.80
+set AESCANS_SCRIPT_REV 0.83
 
 # Number of link/re-link repetitions at EACH speed x master/slave x MDI/MDI-X configuration
 # (Phase 1 repetitive link test). 100% of links must succeed or the link test FAILS and
@@ -4919,14 +4946,14 @@ puts_log "DEBUG: main{...}"
 # Usage:
 #     board|cable  -n <serial> [-a assembly#] [-j netport] [-p data_path] [-v]
 #     custom                          (not yet supported in console mode)
-#     --version                       print version and exit
+#     -v | --version                  print version and exit
 #     -? | -h | --help                version + argument help
 # Options:
 #     -n | --number <serial>    RCM / board / cable serial number (required)
 #     -a | --assembly <apn>     assembly (part or cable) number
 #     -j | --netport <p>        board network port (J49..) for file naming / CSV column
 #     -p | --path <dir>         override the pvadata output directory
-#     -v | --verbose            per-step progress on stdout
+#     -d | --debug              per-step progress plus startup / shell log on stdout
 # Output (stdout):  RESULT: PASS|FAIL   and   TEST_TIME: <n> s
 # Exit codes (bash standard):  0 = PASS   1 = FAIL   2 = usage / environment error
 # ================================================================================================
@@ -4948,8 +4975,8 @@ proc aescans_console_usage {} {
     puts "  -a, --assembly <apn>     assembly (part or cable) number     default: CONSOLE"
     puts "  -j, --netport <Jxx>      board network port for file naming and results CSV"
     puts "  -p, --path <dir>         data output directory               default: pvadata"
-    puts "  -v, --verbose            per-step progress on stdout"
-    puts "      --version            print version and exit"
+    puts "  -d, --debug              per-step progress plus startup / shell log on stdout"
+    puts "  -v, --version            print version and exit"
     puts "  -?, -h, --help           this help"
     puts ""
     puts "output : RESULT: PASS|FAIL and TEST_TIME: <n> s"
@@ -4968,7 +4995,7 @@ proc aescans_console_main { arglist } {
         aescans_console_usage
         exit 0
     }
-    if {[lindex $arglist 0] eq "--version"} {
+    if {[lindex $arglist 0] in {-v --version}} {
         puts "AESCANS Rev $AESCANS_SCRIPT_REV"
         exit 0
     }
@@ -4987,8 +5014,8 @@ proc aescans_console_main { arglist } {
             -a - --assembly { incr i ; set number [lindex $arglist $i] }
             -j - --netport  { incr i ; set netport [lindex $arglist $i] }
             -p - --path     { incr i ; set PVADATA_DIR [lindex $arglist $i] }
-            -v - --verbose  { set verbose 1 }
-            --version       { puts "AESCANS Rev $AESCANS_SCRIPT_REV" ; exit 0 }
+            -d - --debug    { set verbose 1 }
+            -v - --version  { puts "AESCANS Rev $AESCANS_SCRIPT_REV" ; exit 0 }
             -? - -h - --help { aescans_console_usage ; exit 0 }
             default         { lappend positional $a }
         }
@@ -5120,7 +5147,7 @@ if {$aescans_console_req && $aescans_gui_req} {
 }
 if {$aescans_console_req || \
     ([llength $aescans_argv_rest] > 0 && !$aescans_gui_req && \
-     [lindex $aescans_argv_rest 0] in {board cable custom --version -? -h --help})} {
+     [lindex $aescans_argv_rest 0] in {board cable custom -v --version -? -h --help})} {
     if { $ping_check ne $RET_OK } { set SIMULATE 1 }
     aescans_console_main $aescans_argv_rest
     # aescans_console_main exits the shell; no fall-through to the GUI
