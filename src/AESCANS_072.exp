@@ -1,0 +1,11 @@
+#!/usr/bin/expect -f
+# Launch the Sifos PVA TCL shell and source AESCANS Rev 0.72.
+set timeout 60
+spawn /home/apptronik/bin/PowerShell_TCL_5.sh
+expect {
+    -re {\[Enter\] to Continue}            { send "\r"; exp_continue }
+    -re {(PVA|PSA-DEMO)-[0-9]+,[0-9]+> ?$} { send "source /home/apptronik/Sifos/AESCANS/src/AESCANS_0.72_aescans.tcl\r" }
+    timeout { puts stderr "AESCANS 0.72: PVA shell prompt not seen"; exit 2 }
+    eof     { puts stderr "AESCANS 0.72: PVA shell exited";          exit 2 }
+}
+interact
