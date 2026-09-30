@@ -251,12 +251,16 @@ tarball() {   # tarball <filename> : sets TGZ to the repo copy after verifying i
     [ -f "$TGZ" ] || { DETAIL="$TGZ missing from repo"; return 1; }
     gzip -t "$TGZ" 2>/dev/null && tar -tzf "$TGZ" >/dev/null 2>&1 || { DETAIL="$name is corrupt (gzip/tar check failed)"; return 1; }
 }
-# The Tcl the Sifos shell uses wins; then /usr/local; then whatever is on PATH.
+# tclsh_bin: locate a plain tclsh binary (NEVER PowerShell_TCL_5.sh which launches the full Sifos stack)
 tclsh_bin() {
     local c
-    c=$(grep -oE '(/[A-Za-z0-9_./-]*)?\btclsh[0-9.]*' "$BIN_DIR/PowerShell_TCL_5.sh" 2>/dev/null | head -1)
-    for c in "$c" /usr/local/bin/tclsh8.6 /usr/local/bin/tclsh "$(command -v tclsh8.6)" "$(command -v tclsh)"; do
-        [ -n "$c" ] && command -v "$c" >/dev/null 2>&1 && { command -v "$c"; return 0; }
+    for c in /usr/local/bin/tclsh8.6 /usr/local/bin/tclsh               /usr/bin/tclsh8.6 /usr/bin/tclsh               "$(command -v tclsh8.6 2>/dev/null)" "$(command -v tclsh 2>/dev/null)"; do
+        [ -n "$c" ] && [ -x "$c" ] || continue
+        # reject anything that looks like the Sifos wrapper (contains PowerShell or PSA text)
+        case "$c" in *PowerShell*|*psa*|*PSA*) continue;; esac
+        # quick sanity: respond to puts $tcl_patchLevel within 3s, ignore stderr (Sifos banner)
+        local v; v=$(echo 'puts $tcl_patchLevel; exit 0' | timeout 3 "$c" 2>/dev/null | head -1 | tr -d '\r')
+        case "$v" in 8.*|9.*) echo "$c"; return 0;; esac
     done
     return 1
 }
