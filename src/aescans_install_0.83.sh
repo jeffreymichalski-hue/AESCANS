@@ -97,6 +97,8 @@ STEP_LABELS=()
 declare_step() { STEP_LABELS+=("$1"); }
 set_state() {   # set_state <n> <pending|running|pass|fail|warn> [detail]
     local n="$1" st="$2" detail="${3:-}"
+    # strip newlines and collapse whitespace so detail is safe as a Tcl label string
+    detail=$(echo "$detail" | tr '\n' ' ' | tr -s ' ')
     # rewrite the line for step n in the status file (GUI polls this file)
     { grep -v "^$n|" "$STATUS_FILE"; echo "$n|$st|${STEP_LABELS[$((n-1))]}|$detail"; } | sort -n > "$STATUS_FILE.tmp"
     mv "$STATUS_FILE.tmp" "$STATUS_FILE"
@@ -453,7 +455,7 @@ chk_ip() {
         case "$addr" in "$subnet".*)
             dev=$(nmcli -g connection.interface-name con show "$name" 2>/dev/null)
             if [ -n "$SIFOS_HOST_IP" ] && [ "$addr" != "$SIFOS_HOST_IP" ]; then DETAIL="profile '$name' has $addr, want $SIFOS_HOST_IP"; return 1; fi
-            DETAIL="profile '$name' $dev $addr"; return 0;;
+            DETAIL="profile '$name' $(echo "$dev" | tr -d '\n') $(echo "$addr" | tr -d '\n')"; return 0;;
         esac
     done
     DETAIL="no static $subnet.x profile"; return 1
@@ -535,7 +537,9 @@ else
     RESULT=FAIL; SUMMARY="$FAILS step(s) failed, $WARNS warning(s) - fix and re-run"
     printf "  ${R}INSTALLATION FAIL${N} - %s\n" "$SUMMARY"
 fi
+sleep 1          # give the Tk poller one extra cycle to catch the FINAL line
 final_state "$RESULT" "$SUMMARY"
+sleep 1          # and one more after writing it so the button enables before the script exits
 
 { echo "$AESCANS_DESC - installer $INSTALLER_REV - $(hostname) - $(date)"; echo "$AUTHOR_NAME  $AUTHOR_CONTACT"; echo
   awk -F'|' '$1!="FINAL"{printf "  [%-7s] %2d. %s  %s\n",$2,$1,$3,$4} $1=="FINAL"{printf "\nINSTALLATION %s - %s\n",$2,$3}' "$STATUS_FILE"
