@@ -1,3 +1,4 @@
 pvadata/
 *.csv
 .~lock.*#
+install_reports/
