@@ -63,6 +63,71 @@ if {$AESCANS_QUIET} { puts "AESCANS-CONSOLE-BEGIN" ; flush stdout }
 aescans_out "Running AESCANS - Apptronik EtherCAT Sifos Cable And Network Scan"
 
 
+# -----------------------------------------------------------------------------------------------
+# Sifos instrument calibration check (added 10/2026, no rev change) - runs HERE, immediately
+# after Tk loads and before anything else (instrument probe, ping, first page).
+# PVA calibration data lives on the PC that performed it (~/Sifos/PSA3000/Cal), so a freshly
+# installed PC has none and calibrated measurements such as PSD fail with "command error".
+#   mode gui     : dialog - Yes exits AESCANS so the user can calibrate, No continues anyway
+#   mode console : prints ERROR lines; caller exits 2 (console runs need a live, calibrated PVA)
+# Returns 1 when calibration is present (or the user chose to continue), 0 when AESCANS must stop.
+# -----------------------------------------------------------------------------------------------
+global SIFOS_CAL_DIR
+set SIFOS_CAL_DIR [file join $::env(HOME) Sifos PSA3000 Cal]
+proc aescans_cal_log { s } {   ;# puts_log/aescans_out are defined later in the script
+    if {[llength [info procs aescans_out]]} { aescans_out $s } else { puts $s }
+}
+proc aescans_check_calibration { mode } {
+    global SIFOS_CAL_DIR
+    set isdir   [file isdirectory $SIFOS_CAL_DIR]
+    set present [expr {$isdir && [llength [glob -nocomplain -directory $SIFOS_CAL_DIR *]] > 0}]
+    if {$present} {
+        aescans_cal_log "INFO: Sifos calibration data found : $SIFOS_CAL_DIR"
+        return 1
+    }
+    set why [expr {$isdir ? "directory is empty" : "directory does not exist"}]
+    aescans_cal_log "WARNING: Sifos calibration data NOT found : $SIFOS_CAL_DIR ($why)"
+    set steps [join {
+        "1. Exit AESCANS."
+        "2. Launch PVA Interactive (desktop icon, or ~/bin/PVA_Interactive_5.sh)."
+        "3. Run the instrument calibration from the Calibrations tab, following the"
+        "   calibration procedure in your Sifos PVA instruction manual."
+        "4. Relaunch AESCANS."} "\n"]
+    if {$mode eq "console"} {
+        puts "ERROR: Sifos PVA calibration data not found on this PC : $SIFOS_CAL_DIR ($why)"
+        puts "ERROR: calibration is stored on the PC that performed it - a newly installed PC has none"
+        foreach s [split $steps "\n"] { puts "ERROR:   $s" }
+        return 0
+    }
+    set answer [tk_messageBox -type yesno -default yes -icon warning \
+        -title "AESCANS - Sifos Calibration Missing" \
+        -message "Sifos PVA-3002 calibration data was not found on this PC." \
+        -detail "Expected location : $SIFOS_CAL_DIR ($why)\n\nThe PVA calibration is stored on the PC that performed it, so a newly installed PC has none. Without it, real-instrument measurements such as PSD fail with 'command error'.\n\n$steps\n\nExit AESCANS now to run the calibration?\n(No = continue anyway - calibrated tests will FAIL)"]
+    if {$answer eq "yes"} {
+        aescans_cal_log "INFO: user chose to exit AESCANS to run the Sifos calibration"
+        return 0
+    }
+    aescans_cal_log "WARNING: continuing without Sifos calibration data - calibrated tests will fail"
+    return 1
+}
+
+# launch-time calibration check: GUI dialog, or ERROR + exit 2 for console runs (skipped for -v/-h)
+set aescans_cal_mode gui
+if {[info exists ::argv] && [llength $::argv]} {
+    foreach aescans_a $::argv {
+        if {$aescans_a in {-v --version -? -h --help}} { set aescans_cal_mode skip }
+    }
+    if {$aescans_cal_mode ne "skip" && ("-c" in $::argv || "--console" in $::argv || \
+        [lindex $::argv 0] in {board cable custom})} { set aescans_cal_mode console }
+}
+if {$aescans_cal_mode ne "skip" && ![aescans_check_calibration $aescans_cal_mode]} {
+    if {$aescans_cal_mode eq "console"} { exit 2 }
+    puts "AESCANS exited. Run the Sifos calibration in PVA Interactive, then source the script again."
+    return
+}
+unset aescans_cal_mode
+
+
 global DEBUG_LOG_FILE_ENABLE
 set DEBUG_LOG_FILE_ENABLE 0 
 global PVADATA_DIR
@@ -5036,8 +5101,6 @@ proc aescans_console_main { arglist } {
         puts "ERROR: Sifos instrument not reachable or in demo mode - console mode requires a live instrument"
         exit 2
     }
-    # calibration must exist on this PC - PSD and other calibrated steps fail without it
-    if {![aescans_check_calibration console]} { exit 2 }
 
     # ---- stage identity globals the engines and stores expect ----
     if {$mode eq "board"} {
@@ -5118,52 +5181,6 @@ proc aescans_console_main { arglist } {
     exit [expr {$overall eq "PASS" ? 0 : 1}]
 }
 
-
-# -----------------------------------------------------------------------------------------------
-# Sifos instrument calibration check (added 10/2026, no rev change).
-# PVA calibration data lives on the PC that performed it (~/Sifos/PSA3000/Cal), so a freshly
-# installed PC has none and calibrated measurements such as PSD fail with "command error".
-# Checked once at launch, before any test can start.
-#   mode gui     : dialog - Yes exits AESCANS so the user can calibrate, No continues anyway
-#   mode console : prints ERROR lines; caller exits 2 (console runs need a live, calibrated PVA)
-# Returns 1 when calibration is present (or the user chose to continue), 0 when AESCANS must stop.
-# -----------------------------------------------------------------------------------------------
-global SIFOS_CAL_DIR
-set SIFOS_CAL_DIR [file join $::env(HOME) Sifos PSA3000 Cal]
-proc aescans_check_calibration { mode } {
-    global SIFOS_CAL_DIR
-    set isdir   [file isdirectory $SIFOS_CAL_DIR]
-    set present [expr {$isdir && [llength [glob -nocomplain -directory $SIFOS_CAL_DIR *]] > 0}]
-    if {$present} {
-        puts_log "INFO: Sifos calibration data found : $SIFOS_CAL_DIR"
-        return 1
-    }
-    set why [expr {$isdir ? "directory is empty" : "directory does not exist"}]
-    puts_log "WARNING: Sifos calibration data NOT found : $SIFOS_CAL_DIR ($why)"
-    set steps [join {
-        "1. Exit AESCANS."
-        "2. Launch PVA Interactive (desktop icon, or ~/bin/PVA_Interactive_5.sh)."
-        "3. Run the instrument calibration from the Calibrations tab, following the"
-        "   calibration procedure in your Sifos PVA instruction manual."
-        "4. Relaunch AESCANS."} "\n"]
-    if {$mode eq "console"} {
-        puts "ERROR: Sifos PVA calibration data not found on this PC : $SIFOS_CAL_DIR ($why)"
-        puts "ERROR: calibration is stored on the PC that performed it - a newly installed PC has none"
-        foreach s [split $steps "\n"] { puts "ERROR:   $s" }
-        return 0
-    }
-    set answer [tk_messageBox -type yesno -default yes -icon warning \
-        -title "AESCANS - Sifos Calibration Missing" \
-        -message "Sifos PVA-3002 calibration data was not found on this PC." \
-        -detail "Expected location : $SIFOS_CAL_DIR ($why)\n\nThe PVA calibration is stored on the PC that performed it, so a newly installed PC has none. Without it, real-instrument measurements such as PSD fail with 'command error'.\n\n$steps\n\nExit AESCANS now to run the calibration?\n(No = continue anyway - calibrated tests will FAIL)"]
-    if {$answer eq "yes"} {
-        puts_log "INFO: user chose to exit AESCANS to run the Sifos calibration"
-        return 0
-    }
-    puts_log "WARNING: continuing without Sifos calibration data - calibrated tests will fail"
-    return 1
-}
-
 puts_log ""
 puts_log "INFO: Starting AESCANS - Apptronik EtherCAT Sifos Cable And Network Scan  Rev: $AESCANS_SCRIPT_REV"
 puts_log "------------------------------------------------------"
@@ -5212,12 +5229,6 @@ if { $ping_check ne $RET_OK } {
     tk_messageBox -type ok -default ok -icon warning -title "AESCANS - Simulation Mode" \
         -message "Sifos instrument not communicating." \
         -detail "AESCANS will start in SIMULATION mode: full GUI flow, simulated test results, no instrument data. Check Sifos power / Ethernet / demo mode and re-source for real testing."
-}
-
-# Sifos calibration must exist on this PC (fresh installs have none - see aescans_check_calibration)
-if {![aescans_check_calibration gui]} {
-    puts "AESCANS exited. Run the Sifos calibration in PVA Interactive, then source the script again."
-    return
 }
 
 # -----------------------------------------------------------------------------------------------
