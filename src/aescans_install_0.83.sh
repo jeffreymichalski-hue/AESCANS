@@ -19,8 +19,8 @@
 # Steps (the checklist):
 #    1  Stage Sifos installer files into ~/bin   (psa_installer_5.sh, Sifos_PSA_Archive_5_4_06.tar)
 #    2  apt prerequisites                        (build tools, X11 dev headers, expect, gnome-terminal)
-#    3  Tcl 8.6.9 built and installed in /usr/local
-#    4  Tk  8.6.9 built and installed in /usr/local
+#    3  Tcl 8.6.x >= 8.6.9 present (distro package accepted; 8.6.9 built from source only if absent)
+#    4  Tk  8.6.x >= 8.6.9 present AND wish8.6 on PATH (distro tk8.6 if Tcl is distro; else built in /usr/local)
 #    5  BWidget installed
 #    6  /usr/local writable for the Sifos installer (owner-managed /usr/local/Sifos)
 #    7  psa_installer_5.sh executable
@@ -60,7 +60,8 @@ PSA_ARCHIVE="Sifos_PSA_Archive_5_4_06.tar"
 SIFOS_ROOT="/usr/local/Sifos"
 PVA_INTERACTIVE_DIR="$SIFOS_ROOT/PSA3000/PVA_Interactive"
 PVA_PATCH="pva_meters.ui.tbc"
-TCL_VER="8.6.9"
+TCL_VER="8.6.9"        # version BUILT from the repo tarballs when nothing usable is installed
+TCL_MIN="8.6.9"        # any installed 8.6.x >= this is accepted and the source build is skipped
 BWIDGET_VER="1.9.14"
 TCL_TGZ="tcl${TCL_VER}-src.tar.gz"
 TK_TGZ="tk${TCL_VER}-src.tar.gz"
@@ -266,6 +267,7 @@ tclsh_bin() {
     done
     return 1
 }
+ver_ge() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$2" ]; }   # ver_ge A B : A >= B
 tcl_version() { local t; t=$(tclsh_bin) || return 1; echo 'puts $tcl_patchLevel' | "$t" 2>/dev/null; }
 # tcl_find_pkg <glob...> : first <dir>/pkgIndex.tcl whose <dir> matches one of the globs, searched on
 # that tclsh's auto_path plus the usual lib dirs (Tcl brackets are command substitution - keep them out)
@@ -313,10 +315,12 @@ declare_step "Tcl 8.6 installed ($TCL_VER built from source if absent)"
 chk_tcl() {
     local v t; t=$(tclsh_bin) || { DETAIL="no tclsh found"; return 1; }; v=$(tcl_version)
     case "$v" in
-        "$TCL_VER") DETAIL="$t $v"; return 0 ;;
-        8.6.*)      DETAIL="$t $v (previously installed; not $TCL_VER)"; return 0 ;;
-        *)          DETAIL="found $t ${v:-?}, need 8.6.x"; return 1 ;;
+        8.6.*) ;;
+        9.*)   DETAIL="found $t $v - Sifos tbcload supports 8.6 only"; return 1 ;;
+        *)     DETAIL="found $t ${v:-?}, need 8.6.x"; return 1 ;;
     esac
+    ver_ge "$v" "$TCL_MIN" || { DETAIL="$t $v is older than $TCL_MIN"; return 1; }
+    [ "$v" = "$TCL_VER" ] && DETAIL="$t $v" || DETAIL="$t $v (>= $TCL_MIN; source build skipped)"
 }
 do_tcl() {
     tarball "$TCL_TGZ" || return 1; local tgz="$TGZ"
@@ -328,17 +332,39 @@ do_tcl() {
 
 # 4 ---- Tk 8.6.9 -----------------------------------------------------------------------------------------
 declare_step "Tk 8.6 installed ($TCL_VER built from source if absent)"
+tk_probe() {   # robust Tk detection: ask the tclsh itself. A "no display" error still proves Tk is installed.
+    local t; t=$(tclsh_bin) || return 1
+    printf 'if {[catch {package require Tk} r]} { if {[string match *display* $r]} { puts [lindex [package versions Tk] 0] } else { exit 1 } } else { puts $r }\nexit 0\n' \
+        | "$t" 2>/dev/null | head -1 | tr -d '\r'
+}
 chk_tk() {
-    local idx v; idx=$(tcl_find_pkg 'tk8.6*') || { DETAIL="no tk8.6 package on tclsh auto_path"; return 1; }
-    v=$(grep -oE 'ifneeded Tk 8\.6\.[0-9]+' "$idx" | awk '{print $3}' | head -1)
-    [ "$v" = "$TCL_VER" ] && DETAIL="Tk $v ($(dirname "$idx"))" || DETAIL="Tk ${v:-8.6.x} ($(dirname "$idx")) (previously installed)"
+    local idx v t w; t=$(tclsh_bin) || { DETAIL="no tclsh found"; return 1; }
+    idx=$(tcl_find_pkg 'tk8.6*') && v=$(grep -oE 'ifneeded Tk 8\.6\.[0-9]+' "$idx" | awk '{print $3}' | head -1)
+    [ -n "$v" ] || { v=$(tk_probe); idx="$t"; }
+    case "$v" in 8.6.*) ;; *) DETAIL="no Tk 8.6 package usable from $t"; return 1;; esac
+    ver_ge "$v" "$TCL_MIN" || { DETAIL="Tk $v is older than $TCL_MIN"; return 1; }
+    # the Sifos launchers (PVA_Interactive_5.sh etc.) exec the bare name wish8.6 - it must be on PATH
+    w=$(command -v wish8.6 2>/dev/null) || { DETAIL="Tk $v present but wish8.6 not on PATH"; return 1; }
+    [ "$v" = "$TCL_VER" ] && DETAIL="Tk $v, $w" || DETAIL="Tk $v, $w (>= $TCL_MIN; source build skipped)"
+    return 0
 }
 do_tk() {
-    tarball "$TK_TGZ" || return 1; local tgz="$TGZ"
-    run tar -xzf "$tgz" -C "$BUILD_DIR" && cd "$BUILD_DIR/tk${TCL_VER}/unix" || return 1
-    run ./configure --prefix=/usr/local --with-tcl=/usr/local/lib --enable-threads --enable-shared \
-        && run make -j"$(nproc)" && run sudo make install && run sudo ldconfig
-    cd "$HERE"
+    local t rc; t=$(tclsh_bin)
+    case "$t" in
+        /usr/local/*)   # Tcl was built from source into /usr/local: build the matching Tk from the repo tarball
+            tarball "$TK_TGZ" || return 1; local tgz="$TGZ"
+            run tar -xzf "$tgz" -C "$BUILD_DIR" && cd "$BUILD_DIR/tk${TCL_VER}/unix" || return 1
+            run ./configure --prefix=/usr/local --with-tcl=/usr/local/lib --enable-threads --enable-shared \
+                && run make -j"$(nproc)" && run sudo make install && run sudo ldconfig
+            rc=$?; cd "$HERE" ;;
+        *)              # distro Tcl (e.g. 8.6.10): install the matching distro Tk instead of building 8.6.9
+            run sudo apt-get install -y -qq tcl8.6-dev tk8.6 tk8.6-dev; rc=$? ;;
+    esac
+    # launchers need the bare name wish8.6; if only 'wish' was installed, provide it
+    if ! command -v wish8.6 >/dev/null 2>&1 && command -v wish >/dev/null 2>&1; then
+        run sudo ln -sf "$(command -v wish)" /usr/local/bin/wish8.6
+    fi
+    return $rc
 }
 
 # 5 ---- BWidget ------------------------------------------------------------------------------------------
