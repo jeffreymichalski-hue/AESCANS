@@ -4,10 +4,10 @@
 
 **Jeff Michalski**  
 Senior Robot System Engineer  
-jeffreymichalski@apptronik.com  
+jeffreymichalski@apptronik.com  512-743-3271
 
-Date: August 6, 2026  
-Version: 0.01
+Date: September 30, 2026  
+README Version: 0.83
 
 Automated EtherCAT physical-layer test application for the Apollo 2 robot program.
 AESCANS drives a **Sifos PVA-3002 PhyVerify** analyzer to run repetitive link
@@ -17,11 +17,40 @@ Excel import.
 
 | | |
 |---|---|
-| Current rev | `AESCANS_SCRIPT_REV 0.01` |
+| Current rev | `AESCANS_SCRIPT_REV 0.83` |
 | Language | TCL 8.6 (Tk UI) |
-| Runtime | Sifos Wish PowerShell TCL, Linux (Ubuntu) |
+| Runtime | Sifos PowerShell TCL, Ubuntu Linux 20.04 – 24.04 |
 | Instrument | Sifos PVA-3002, default IP `192.168.221.105` |
-| Host | AL-0427, static IP `192.168.221.10` |
+| Legacy rev | `AESCANS_SCRIPT_REV 0.72` (launched via `AESCANS_072.sh`) |
+
+---
+
+## Repository layout
+
+```
+~/Sifos/AESCANS/
+├── src/
+│   ├── aescans.tcl                  # main application (current release)
+│   ├── aescans_console.sh           # console/GUI launcher wrapper
+│   ├── aescans_setup.sh             # environment + desktop icon installer
+│   ├── aescans_install_0.83.sh      # full Sifos + AESCANS automated installer
+│   ├── board_test_criteria.tcl      # board-test pass/fail criteria
+│   ├── cable_test_criteria.tcl      # cable-test pass/fail criteria
+│   ├── AESCANS_0.72_aescans.tcl     # legacy release 0.72
+│   ├── AESCANS_072.sh               # legacy launcher wrapper
+│   └── AESCANS_072.exp              # expect script for legacy launcher
+├── images/                          # icons and reference images
+├── sifos_install_files/             # offline install inputs (see Installation)
+│   ├── psa_installer_5.sh
+│   ├── Sifos_PSA_Archive_5_4_06.tar
+│   ├── pva_meters.ui.tbc
+│   ├── tcl8.6.9-src.tar.gz
+│   ├── tk8.6.9-src.tar.gz
+│   └── bwidget-1.9.14.tar.gz
+├── docs/                            # engineering analysis decks
+├── install_reports/                 # per-host installer run reports
+└── README.md
+```
 
 ---
 
@@ -37,6 +66,8 @@ which metadata fields are collected; the measurement set is common.
    (no cable-identity fields; DUT ID/description instead).
 3. **PCB ECAT Phy** — same subset as Computer.
 
+---
+
 ## Test flow
 
 ```
@@ -51,92 +82,209 @@ For each configuration in the matrix **link speed × master/slave × MDI/MDI-X**
 
 - Perform `LINKS_PER_CONFIG` (default **10**) link / re-link cycles, separated
   by `DWELL_TIME_SEC` of dwell.
-- Re-links are Sifos-commanded (`pva_relink` after armed config) and/or natural
-  renegotiation.
-- Each cycle records link up/down; link errors observed during dwell are
-  captured via the Link Monitor (latched link status and IEEE 802.3 Register 1
-  remote-fault history).
+- Each cycle records link up/down; errors during dwell are captured via the
+  Link Monitor (latched link status and IEEE 802.3 Register 1 remote-fault history).
 
 **Gate condition: 100% of link cycles must succeed.** Any single failed link
-fails Phase 1; the failure and full error statistics (error types, counts,
-per-config breakdown) are reported and Phase 2 is not run.
+fails Phase 1; Phase 2 is not run.
 
 ### Phase 2 — Electrical Measurement Test (gated on Phase 1 pass)
 
-VeriPHY-class signal measurements, per pair (1–4), recorded to the results
-table:
+VeriPHY-class signal measurements per pair (1–4), recorded to the results CSV:
 
-- SNR (dB)
-- PSD worst-case attenuation, 1–100 MHz (dB)
-- Echo worst-case attenuation / line loss (dB)
-- Crosstalk (dB)
-- Rx Power (dB)
-- Pair Skew (ns)
+- SNR (dB), PSD worst-case attenuation 1–100 MHz (dB)
+- Echo worst-case attenuation / line loss (dB), Crosstalk (dB)
+- Rx Power (dB), Pair Skew (ns)
 
-Plus link configuration metadata: Link Partner Capabilities (10F/10H/100F/
-100H/1000), Tested Link Speeds, Tested Modes (Auto/MDI/MDI-X), Tested Roles
-(Auto/Master/Slave).
+---
 
-## Script parameters
+## Installation
 
-Defined near the top of `AESCANS_sifos_v0_1.tcl`:
+### Supported platforms
 
-| Parameter | Default | Description |
-|---|---|---|
-| `LINKS_PER_CONFIG` | `10` | Link/re-link repetitions at each speed × role × polarity configuration |
-| `DWELL_TIME_SEC` | `2` | Dwell between link cycles (seconds) |
-| `SIMULATE` | `1` | 1 = no DUT required; prefill fields, skip pings/relink, fake VeriPHY. Set `0` for real hardware runs |
-| `SIFOS_INSTRUMENT_IP_ADDRESS` | `192.168.221.105` | PVA-3002 address |
-| `PVADATA_DIR` | `.../sifos_11_dev/pvadata` | CSV output directory |
-| `PVASCRIPTS_DIR` | `.../sifos_11_dev/pvascripts` | Script + image assets directory |
-| `DEBUG_LOG_FILE_ENABLE` | `0` | 1 = console output tee'd to a timestamped debug log |
-| `AESCANS_ENTRY_DIALOG_GEOMETRY` | `900x760+5+5` | Entry page window size |
+Ubuntu Linux 20.04 LTS (Focal), 22.04 LTS (Jammy), 24.04 LTS (Noble).
 
-## Key Sifos PVA commands used
+### Prerequisites
 
-From the PVA-3000 Reference Manual (April 2024):
+- Sifos PVA-3002 instrument connected to the laptop's wired Ethernet port
+- `sudo` privileges
+- Internet access **or** the AESCANS USB stick (stored in the documentation
+  envelope on the AESCANS test cart)
 
-| Command | Purpose |
-|---|---|
-| `pva_speed <port> auto\|1000\|100\|10\|10+100 [duplex ...] [arm]` | Advertise link speed; immediate or armed re-link |
-| `pva_gig_mode <port> auto\|master\|slave [arm]` | Force 1000BaseT timing role |
-| `pva_polarity <port> auto\|mdi\|mdi-x [arm]` | Force pair function |
-| `pva_relink <port>` | Fire re-link with armed configs; returns `LINKED`/`UNLINKED` |
-| `pva_link_mon <port> sample link count N period 20\|50\|100 clear stat reg1` | Link status/stability sampling + latched fault history |
-| `pva_reset <port> [restore]` | Restore Test PHY to autoneg defaults |
-| `pva_connect <port> phy\|through` | Route DUT to Test PHY or pass-through |
+### Step 1 — Obtain the files
 
-## Repository layout
-
-```
-~/Sifos/AESCANS/
-├── src/
-│   └── aescans.tcl             # main application
-├── images/                     # entry-page assets
-│   ├── apollo_a2.png
-│   ├── apptronik_logo.png
-│   ├── pva3002.png
-│   └── sifos_logo.png
-└── README.md
-```
-
-## Installation & running
-
-Prerequisites: Sifos PSA/PVA software stack installed on Ubuntu. Note the
-installer fails to place `libplpa.so.0` on Ubuntu — install it manually.
-
-Image assets load from `AESCANS_IMAGES_DIR`
-(default `/home/apptronik/Sifos/AESCANS/images`).
+**Option A — Git clone (requires internet)**
 
 ```bash
-# ~/.tclshrc must NOT exist when launching the Sifos PowerShell TCL
+mkdir -p ~/Sifos
+cd ~/Sifos
+git clone git@github.com:jeffreymichalski-hue/AESCANS.git AESCANS
+```
+
+**Option B — USB stick**
+
+```bash
+mkdir -p ~/Sifos
+USB=/media/$USER/GIGASTONE
+cp -rp $USB/Sifos/AESCANS ~/Sifos/
+```
+
+### Step 2 — Set execute permissions
+
+Always run this after a clone, `git pull`, or USB copy (FAT sticks strip execute bits):
+
+```bash
+chmod +x ~/Sifos/AESCANS/src/*.sh ~/Sifos/AESCANS/src/*.exp ~/Sifos/AESCANS/src/*.tcl
+```
+
+### Step 3 — Run the automated installer
+
+The installer is idempotent and safe to re-run on an already-configured machine.
+
+```bash
+cd ~/Sifos/AESCANS/src
+./aescans_install_0.83.sh --check   # verify state; no changes made
+./aescans_install_0.83.sh           # perform full installation
+```
+
+> ⚠ **The installer sets a static IP address** on the wired NIC in the
+> `192.168.221.x/24` range (instrument is `.105`). It does not modify Wi-Fi
+> or the default route.
+
+The installer performs these steps automatically, reporting ✔ / ✘ / ⚠ for each:
+
+| # | Step | Notes |
+|---|---|---|
+| 1 | Stage Sifos installer files in `~/bin` | Copies from `sifos_install_files/` |
+| 2 | apt prerequisites | `expect`, `gnome-terminal`; build tools only if Tcl/Tk must be compiled |
+| 3 | Tcl 8.6 | Uses system package if present; builds 8.6.9 from tarball if absent |
+| 4 | Tk 8.6 | Same logic as Tcl |
+| 5 | BWidget | Same logic |
+| 6 | `/usr/local/Sifos` permissions | Skipped when Sifos is already installed |
+| 7 | `psa_installer_5.sh` executable | `chmod +x` |
+| 8 | Sifos PSA/PVA stack | Runs `psa_installer_5.sh`; skipped when already present |
+| 9 | `libplpa.so.0` in `/usr/lib64` | Manual copy the Sifos installer always misses on Ubuntu |
+| 10 | `pva_meters.ui.tbc` patch | Applied to `/usr/local/Sifos/PSA3000/PVA_Interactive` |
+| 11 | AESCANS environment + 4 desktop icons | Runs `aescans_setup.sh` |
+| 12 | Static IP on instrument NIC | NetworkManager profile `sifos-psa` |
+| 13 | Instrument ping | ⚠ warning only — does not affect PASS/FAIL |
+| 14 | Sleep / screen lock disabled | ⚠ warning only |
+
+A Tk progress window opens automatically once Tcl/Tk are confirmed (after step 5).
+Console output mirrors the GUI for headless or SSH sessions.
+
+### Step 4 — Post-install
+
+```bash
+# Log out and back in so environment.d variables take effect, then:
+~/bin/PowerShell_TCL_5.sh        # run once to persist chassis/port config
+```
+
+Verify the four desktop icons are present: **PVA Interactive**, **PVA Console**,
+**AESCANS v0.83**, **AESCANS v0.72**. Right-click any showing an "untrusted" badge
+and select **Allow Launching**.
+
+### Instrument IP address convention
+
+Each workstation uses a static address derived from its asset number:
+
+| Workstation | IP |
+|---|---|
+| AL-0427 (dev) | 192.168.221.42 |
+| AL-0140 | 192.168.221.140 |
+| AL-0310 | 192.168.221.31 |
+| AL-0352 | 192.168.221.35 |
+| Instrument (PVA-3002) | 192.168.221.105 |
+
+---
+
+## Running AESCANS
+
+### GUI mode — desktop icon (recommended)
+
+Double-click the **AESCANS v0.83** desktop icon. The Tk wizard opens connected
+to the instrument.
+
+### GUI mode — console launch
+
+```bash
+# Stale ~/.tclshrc left by a crashed shell can block launch — clear it first:
 rm -f ~/.tclshrc
 
-# from the Sifos PowerShell TCL shell (PVA prompt):
+# Launch the GUI wrapper directly:
+aescans_console.sh -g
+```
+
+### Console mode — version check
+
+```bash
+aescans_console.sh -v
+# Output: AESCANS Rev 0.83
+```
+
+### Console mode — automated test (no GUI)
+
+```bash
+# Full console run against a live instrument:
+aescans_console.sh
+
+# At the PVA prompt, source the script directly for debugging:
 source /home/apptronik/Sifos/AESCANS/src/aescans.tcl
 ```
 
-Set `SIMULATE 0` in the script for real hardware runs.
+### Console mode flags
+
+| Flag | Description |
+|---|---|
+| `-g` | GUI mode (Tk window) |
+| `-v` / `--version` | Print version and exit |
+| `-d` / `--debug` | Enable verbose debug logging to console |
+| `-s` / `--simulate` | Demo mode — no instrument required |
+| `-c` / `--cable` | Run cable test (non-interactive) |
+| `-b` / `--board` | Run board test (non-interactive) |
+
+### Legacy release v0.72
+
+v0.72 uses its own launcher because it pre-dates the `-g`/argv handling in 0.83:
+
+```bash
+~/Sifos/AESCANS/src/AESCANS_072.sh
+# Opens a gnome-terminal, connects to the instrument, and auto-sources
+# AESCANS_0.72_aescans.tcl into the PVA shell.
+```
+
+Or use the **AESCANS v0.72** desktop icon.
+
+---
+
+## Script parameters
+
+Defined near the top of `aescans.tcl`:
+
+| Parameter | Default | Description |
+|---|---|---|
+| `LINKS_PER_CONFIG` | `10` | Link/re-link repetitions per speed × role × polarity config |
+| `DWELL_TIME_SEC` | `2` | Dwell between link cycles (seconds) |
+| `SIMULATE` | `0` | `1` = demo mode; no DUT required, fake VeriPHY |
+| `SIFOS_INSTRUMENT_IP_ADDRESS` | `192.168.221.105` | PVA-3002 address |
+| `PVADATA_DIR` | `~/Sifos/AESCANS/pvadata` | CSV output directory |
+| `DEBUG_LOG_FILE_ENABLE` | `0` | `1` = tee console output to timestamped debug log |
+
+---
+
+## Key Sifos PVA commands used
+
+| Command | Purpose |
+|---|---|
+| `pva_speed <port> auto\|1000\|100\|10 [arm]` | Advertise link speed |
+| `pva_gig_mode <port> auto\|master\|slave [arm]` | Force 1000BaseT timing role |
+| `pva_polarity <port> auto\|mdi\|mdi-x [arm]` | Force pair function |
+| `pva_relink <port>` | Fire re-link with armed configs |
+| `pva_link_mon <port> sample link count N period 20\|50\|100 clear stat reg1` | Link status sampling |
+| `pva_reset <port> [restore]` | Restore Test PHY to autoneg defaults |
+| `pva_connect <port> phy\|through` | Route DUT to Test PHY or pass-through |
+
+---
 
 ## Output
 
@@ -144,18 +292,35 @@ Results append to a CSV in `$PVADATA_DIR` (header written on first run),
 one row per DUT test, formatted for direct Excel import. Schema follows the
 `EtherCAT_Sifos_Tests_Result_Spreadsheet.xlsx` results table.
 
+---
+
 ## Known constraints
 
 - Apollo 2 LAN9253 slave PHYs are 100BASE-TX fixed: 1000BaseT configurations
-  (and master/slave role forcing) apply only when the DUT/link partner is
-  gigabit-capable (e.g. cable test with gig partner, Dev/RTC computer NICs).
-  Bulk Return Loss and Crosstalk measurements require a 1000BaseT link.
+  apply only when the link partner is gigabit-capable.
 - PVA-3002 timing resolution (8 ns) limits absolute skew accuracy at short
-  Apollo cable lengths; use the golden-reference difference method
-  (Δ = M_b − M_a).
+  Apollo cable lengths; use the golden-reference difference method (Δ = M_b − M_a).
+- `libplpa.so.0` must be copied manually to `/usr/lib64` on Ubuntu — the Sifos
+  installer always fails this step. `aescans_install_0.83.sh` handles it automatically.
+
+---
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| AESCANS icon says "untrusted" | Right-click → Allow Launching |
+| AESCANS v0.72 fails with "Failed to execve" | `sudo apt install -y expect` |
+| GUI does not open after clicking icon | Run `rm -f ~/.tclshrc` then retry |
+| Instrument shows PSA-DEMO instead of PVA | No instrument connection — check cable and IP |
+| Installer stuck at step 2 | apt can take 2–3 min on first run; wait 5 min before cancelling |
+
+---
 
 ## Version history
 
-| Rev | Notes |
-|---|---|
-| 0.01 | Entry page (DUT type selection) with AESCANS branding; parameters `LINKS_PER_CONFIG`, `DWELL_TIME_SEC` defined. Phase 1 link-test engine and Phase 2 DUT-specific measurement flow pending. |
+| Rev | Date | Notes |
+|---|---|---|
+| 0.83 | Sep 2026 | Production-ready release. Full GUI wizard, console mode with `-g/-v/-d/-s/-c/-b` flags, board and cable test engines. Automated installer `aescans_install_0.83.sh` covers full Sifos + AESCANS stack. Four desktop launchers (PVA Interactive, PVA Console, AESCANS v0.83, AESCANS v0.72). Deployed to AL-0427, AL-0140, AL-0310. |
+| 0.72 | Aug 2026 | Legacy release. Entry page, Phase 1 link test, Phase 2 measurements. Launched via expect wrapper. |
+| 0.01 | Aug 2026 | Initial release. Entry page (DUT type selection) with AESCANS branding. Phase 1 and Phase 2 engines pending. |
