@@ -171,6 +171,19 @@ Step 3 - Run the automated installer
   A Tk progress window opens automatically once Tcl/Tk are confirmed (after
   step 5). Console output mirrors the GUI for headless or SSH sessions.
 
+  *** NOTE: Interactive prompts during step 8 (Sifos PSA/PVA stack).
+  *** While psa_installer_5.sh runs, the installer pauses in the CONSOLE
+  *** (not the Tk progress window) and requires user input:
+  ***
+  ***   1. Confirm the installation - type Y and press Enter when asked to
+  ***      proceed with the Sifos software installation.
+  ***   2. Accept the default IP address - when prompted for the PC IP
+  ***      address, press Enter to accept the default (192.168.221.100).
+  ***      Do not enter a different address.
+  ***
+  *** Keep the console visible during installation; the install will wait
+  *** indefinitely at these prompts.
+
 Step 4 - Post-install
 
     # Log out and back in so environment.d variables take effect, then:
@@ -179,6 +192,11 @@ Step 4 - Post-install
   Verify the four desktop icons are present: PVA Interactive, PVA Console,
   AESCANS v0.83, AESCANS v0.72. Right-click any showing an "untrusted" badge
   and select Allow Launching.
+
+  *** REQUIRED NEXT: immediately run PVA Interactive to set the instrument
+  *** IP address, then calibrate the Sifos instrument. See "SIFOS INSTRUMENT
+  *** CALIBRATION" below. AESCANS measurements are not valid on an
+  *** uncalibrated instrument.
 
 Instrument IP address convention
 
@@ -191,6 +209,89 @@ Instrument IP address convention
     AL-0310                  192.168.221.31
     AL-0352                  192.168.221.35
     Instrument (PVA-3002)    192.168.221.105
+
+
+SIFOS INSTRUMENT CALIBRATION
+----------------------------
+Calibration of the Sifos PVA-3002 is REQUIRED after every new installation
+and must be REPEATED at the points listed under "Repetitive calibration".
+All calibration is performed in PVA Interactive.
+
+First-time setup (after installation)
+
+  1. Set the instrument IP address
+
+     Immediately after the installer finishes (and after you have logged
+     out/in and run ~/bin/PowerShell_TCL_5.sh once), launch PVA Interactive
+     from the desktop icon and set the instrument IP address to:
+
+         192.168.221.105
+
+     Confirm PVA Interactive connects to the PVA-3002 (it should not show
+     PSA-DEMO) before continuing.
+
+  2. Connect the calibration cable
+
+     The cable used for calibration depends on what will be tested:
+
+       Testing                          Calibration cable
+       -------------------------------  ------------------------------------
+       BOARDS (PCB ECAT Phy, Dev or     Sifos-supplied CAT6 test cable
+       RTC Computer)                    ("Sifos calibration cable")
+
+       CABLES (System EtherCAT Cable)   Apptronik-supplied "golden cable"
+                                        test cable(s) for the cable DUT
+
+     Connect the calibration cable BETWEEN TEST PORT 1 AND TEST PORT 2 on
+     the front of the PVA-3002:
+
+                 Sifos calibration cable (CAT6)
+         +--------------------------------------------+
+         |                                            |
+       [ Test Port 1 ]                          [ Test Port 2 ]
+         PVA-3002 front panel
+
+       - One connector end of the Sifos calibration cable plugs into
+         TEST PORT 1.
+       - The other connector end plugs into TEST PORT 2.
+       - When calibrating for cable testing, substitute the Apptronik
+         golden cable in exactly the same way (one end in Test Port 1, the
+         other in Test Port 2).
+
+  3. Run the calibration - TWICE (once per port)
+
+     In PVA Interactive, open the calibration function and run the complete
+     calibration two times:
+
+       Pass   Top-window radio button    Result
+       -----  -------------------------  -------------------
+       1      Select Test Port 1         Port 1 calibrated
+       2      Select Test Port 2         Port 2 calibrated
+
+     For BOTH passes, use these settings:
+
+       - Link types: 100BASE-T and 1000BASE-T (calibrate both)
+       - Measurement types: ALL measurement types
+       - Number of averages: MAXIMUM, 64
+
+     Do not skip the second pass - each test port holds its own calibration.
+
+Repetitive calibration (re-calibration)
+
+  Re-run the full calibration procedure above (both ports, 100BASE-T and
+  1000BASE-T, all measurement types, 64 averages) at these points:
+
+    1. WHEN FIRST STARTING AESCANS TESTING OF A LOT OF BOARDS - re-calibrate
+       the Sifos instrument using the Sifos-supplied CAT6 calibration cable
+       before the first board of the lot is tested.
+
+    2. BEFORE TESTING CABLES - re-calibrate the instrument using the
+       Apptronik golden test cables for the cable Device-Under-Test (DUT)
+       type being tested, before the first cable is tested.
+
+  Calibrating with the wrong cable type (for example, the Sifos CAT6 cable
+  and then testing cables) invalidates the measurements, so always match the
+  calibration cable to the DUT class about to be tested.
 
 
 RUNNING AESCANS
