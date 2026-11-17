@@ -155,8 +155,64 @@ global AESCANS_SIM_FORCE_FAIL
 set AESCANS_SIM_FORCE_FAIL 3
 
 # Instrument test port for real (SIMULATE 0) board testing
-global AESCANS_TEST_PORT
+# Sifos test port selection : AESCANS runs on Sifos Test Port 1 ("1,1", default) or
+# Test Port 2 ("1,2") - use Port 2 when Port 1 is damaged. Priority, highest first:
+#     1. -t / --test-port <1|2>  on the command line (aescans_console.sh -t 2 ...)
+#     2. AESCANS_TEST_PORT_NUM=<1|2> environment variable (export it in ~/.bashrc to make a
+#        workstation permanent on Port 2)
+#     3. the port last chosen in the GUI, remembered in ~/.aescans_test_port
+#     4. default 1
+# The GUI also offers a Test Port selector on the STEP 2 page, which overrides the above.
+global AESCANS_TEST_PORT AESCANS_PORT_NUM aescans_port_arg_err
 set AESCANS_TEST_PORT "1,1"
+set AESCANS_PORT_NUM 1
+set aescans_port_arg_err ""
+
+proc aescans_set_test_port { n } {
+    global AESCANS_TEST_PORT AESCANS_PORT_NUM
+    if {$n ne "1" && $n ne "2"} { return 0 }
+    set AESCANS_PORT_NUM $n
+    set AESCANS_TEST_PORT "1,$n"
+    return 1
+}
+
+# The GUI selection is remembered in ~/.aescans_test_port, so launching from the desktop icon
+# comes up on the last port chosen (no environment variable needed). An environment variable
+# or -t overrides it.
+proc aescans_test_port_file {} {
+    if {![info exists ::env(HOME)]} { return "" }
+    return [file join $::env(HOME) .aescans_test_port]
+}
+proc aescans_save_test_port {} {
+    global AESCANS_PORT_NUM
+    set f [aescans_test_port_file]
+    if {$f ne ""} { catch {set fh [open $f w] ; puts $fh $AESCANS_PORT_NUM ; close $fh} }
+}
+if {![info exists ::env(AESCANS_TEST_PORT_NUM)] || [string trim $::env(AESCANS_TEST_PORT_NUM)] eq ""} {
+    set aescans_pf [aescans_test_port_file]
+    if {$aescans_pf ne "" && [file readable $aescans_pf]} {
+        catch {set fh [open $aescans_pf r] ; set aescans_pv [string trim [read $fh]] ; close $fh ; aescans_set_test_port $aescans_pv}
+    }
+}
+if {[info exists ::env(AESCANS_TEST_PORT_NUM)] && [string trim $::env(AESCANS_TEST_PORT_NUM)] ne ""} {
+    if {![aescans_set_test_port [string trim $::env(AESCANS_TEST_PORT_NUM)]]} {
+        set aescans_port_arg_err "invalid AESCANS_TEST_PORT_NUM '$::env(AESCANS_TEST_PORT_NUM)' (must be 1 or 2)"
+    }
+}
+# -t/--test-port scanned here, before the instrument probe below, so the probe talks to the
+# selected port (a dead Port 1 would otherwise make the probe fail and force SIMULATE)
+if {[info exists ::argv]} {
+    for {set aescans_i 0} {$aescans_i < [llength $::argv]} {incr aescans_i} {
+        if {[lindex $::argv $aescans_i] in {-t --test-port}} {
+            set aescans_tv [lindex $::argv [expr {$aescans_i + 1}]]
+            if {[aescans_set_test_port $aescans_tv]} {
+                set aescans_port_arg_err ""
+            } else {
+                set aescans_port_arg_err "invalid test port '$aescans_tv' for -t/--test-port (must be 1 or 2)"
+            }
+        }
+    }
+}
 
 # Board test PASS criteria : embedded defaults, overridden by board_test_criteria.tcl if present
 global AESCANS_BOARD_CRITERIA
@@ -229,7 +285,7 @@ proc aescans_probe_instrument {} {
     global SIMULATE AESCANS_DEMO_MODE AESCANS_SIMULATE_OVERRIDE AESCANS_DEMO_OVERRIDE
     global AESCANS_TEST_PORT
     set rc [catch {pva_link_mon $AESCANS_TEST_PORT stat} probe]
-    aescans_out "INFO: instrument probe (rc=$rc) : $probe"
+    aescans_out "INFO: instrument probe on test port $AESCANS_TEST_PORT (rc=$rc) : $probe"
     # demo markers can arrive as a RESULT or as an ERROR message, from the PVA demo layer
     # ("Not Supported by PSA Test Blades") or a PSA-DEMO shell (replies carrying DEMO)
     set uc [string toupper $probe]
@@ -1205,6 +1261,7 @@ proc aescans_dut_select_dialog {} {
     global DUT_TYPE_CUSTOM
     global aescans_dut_type
     global aescans_next
+    global AESCANS_PORT_NUM aescans_test_port_sel
 
     # re-probe on every STEP 1 display : picks up instrument reconnects mid-session
     aescans_probe_instrument
@@ -1256,7 +1313,15 @@ proc aescans_dut_select_dialog {} {
     # default selection
     set aescans_dut_type $DUT_TYPE_BOARD
 
-    label $w.spacer2 -text " " -bg gray94 -height 1 -font w.sfont3
+    # ---- Sifos test port selector : use Port 2 when Test Port 1 is damaged ----
+    set aescans_test_port_sel $AESCANS_PORT_NUM
+    frame $w.portfr -bg gray94
+    label $w.portfr.lbl -text "Sifos Test Port :" -bg gray94 -font w.sfont2
+    radiobutton $w.portfr.p1 -text "Port 1" -variable aescans_test_port_sel -value 1 -bg gray94 -font w.sfont2 \
+        -command {aescans_set_test_port $aescans_test_port_sel ; aescans_save_test_port}
+    radiobutton $w.portfr.p2 -text "Port 2" -variable aescans_test_port_sel -value 2 -bg gray94 -font w.sfont2 \
+        -command {aescans_set_test_port $aescans_test_port_sel ; aescans_save_test_port}
+    pack $w.portfr.lbl $w.portfr.p1 $w.portfr.p2 -side left -padx 10
 
     # ---- footer : script rev + Next button at the bottom ----
     label  $w.rev -text "AESCANS Rev: $AESCANS_SCRIPT_REV" -bg gray94 -font w.sfont3
@@ -1284,7 +1349,7 @@ proc aescans_dut_select_dialog {} {
     grid $w.rb2 -row 8 -column 0 -columnspan 4
     grid $w.rb3 -row 9 -column 0 -columnspan 4
 
-    grid $w.spacer2 -row 10 -column 0 -columnspan 4 -sticky news
+    grid $w.portfr -row 10 -column 0 -columnspan 4 -pady 6
 
     grid $w.exit -row 11 -column 1 -padx 4 -pady 6 -sticky s
     grid $w.next -row 11 -column 2 -columnspan 2 -pady 6 -sticky s
@@ -1322,6 +1387,13 @@ proc aescans_dut_select_dialog {} {
         puts_log "INFO: AESCANS exited from the DUT select page"
         return 0
     }
+
+    # apply the selected test port and re-probe the instrument on THAT port, so SIMULATE and
+    # the DEMO banner on the following pages reflect the port that will actually be used
+    aescans_set_test_port $aescans_test_port_sel
+    aescans_save_test_port
+    puts_log "INFO: AESCANS Sifos test port : Port $AESCANS_PORT_NUM ($::AESCANS_TEST_PORT)"
+    aescans_probe_instrument
 
     puts_log "INFO: AESCANS DUT type selected : $aescans_dut_type"
     return 1
@@ -2042,16 +2114,22 @@ puts_log "DEBUG: aescans_setup_verify_dialog{...} procedure"
 # -----------------------------------------------------------------------------------------------
 proc aescans_setup_verify_dialog { mode } {
     global AESCANS_SCRIPT_REV AESCANS_IMAGES_DIR
-    global aescans_next SIFOS_INSTRUMENT_IP_ADDRESS
+    global aescans_next SIFOS_INSTRUMENT_IP_ADDRESS AESCANS_PORT_NUM
+
+    # the setup pictures show Test Port 1 ; tell the operator when Port 2 is selected
+    set portnote ""
+    if {$AESCANS_PORT_NUM ne "1"} {
+        set portnote "\nTEST PORT $AESCANS_PORT_NUM SELECTED : use Sifos Test Port $AESCANS_PORT_NUM wherever the picture shows Test Port 1."
+    }
 
     if {$mode eq "board"} {
         set pic board_test_setup.png
         set title "AESCANS - Board Test Setup"
-        set verify "Power the DUT board from a 48V bench-top power supply with the CURRENT LIMIT set to 0.5 A.\nAfter RUN TEST the Test Port 1 light blinks with test traffic. No blink : check Sifos power ;\nif the orange DEMO MODE banner is shown, exit, then reconnect with : pva_demo OFF + psa $SIFOS_INSTRUMENT_IP_ADDRESS"
+        set verify "Power the DUT board from a 48V bench-top power supply with the CURRENT LIMIT set to 0.5 A.\nAfter RUN TEST the Test Port $AESCANS_PORT_NUM light blinks with test traffic. No blink : check Sifos power ;\nif the orange DEMO MODE banner is shown, exit, then reconnect with : pva_demo OFF + psa $SIFOS_INSTRUMENT_IP_ADDRESS$portnote"
     } else {
         set pic cable_test_setup.png
         set title "AESCANS - Cable Test Setup"
-        set verify "Connect the cable under test : Sifos Test Port 1 <-> TP-Link Gbps switch Port 4 (no power supply required).\nAfter RUN TEST the Test Port 1 light blinks with test traffic. No blink : check Sifos power ;\nif the orange DEMO MODE banner is shown, exit, then reconnect with : pva_demo OFF + psa $SIFOS_INSTRUMENT_IP_ADDRESS"
+        set verify "Connect the cable under test : Sifos Test Port $AESCANS_PORT_NUM <-> TP-Link Gbps switch Port 4 (no power supply required).\nAfter RUN TEST the Test Port $AESCANS_PORT_NUM light blinks with test traffic. No blink : check Sifos power ;\nif the orange DEMO MODE banner is shown, exit, then reconnect with : pva_demo OFF + psa $SIFOS_INSTRUMENT_IP_ADDRESS$portnote"
     }
 
     set w [toplevel .[clock seconds]]
@@ -5147,6 +5225,8 @@ proc aescans_console_usage {} {
     puts "                           may also be given as a bare positional argument)"
     puts "  -a, --assembly <apn>     assembly (part or cable) number     default: CONSOLE"
     puts "  -j, --netport <Jxx>      board network port for file naming and results CSV"
+    puts "  -t, --test-port <1|2>    Sifos test port to use (1 or 2)     default: 1"
+    puts "                           (or set AESCANS_TEST_PORT_NUM=2 in the environment)"
     puts "  -p, --path <dir>         data output directory               default: pvadata"
     puts "  -d, --debug              per-step progress plus startup / shell log on stdout"
     puts "  -v, --version            print version and exit"
@@ -5187,6 +5267,7 @@ proc aescans_console_main { arglist } {
             -a - --assembly { incr i ; set number [lindex $arglist $i] }
             -j - --netport  { incr i ; set netport [lindex $arglist $i] }
             -p - --path     { incr i ; set PVADATA_DIR [lindex $arglist $i] }
+            -t - --test-port { incr i ; aescans_set_test_port [lindex $arglist $i] }
             -d - --debug    { set verbose 1 }
             -v - --version  { puts "AESCANS Rev $AESCANS_SCRIPT_REV" ; exit 0 }
             -? - -h - --help { aescans_console_usage ; exit 0 }
@@ -5306,13 +5387,21 @@ set aescans_console_req 0
 set aescans_gui_req 0
 set aescans_argv_rest {}
 if {[info exists ::argv]} {
-    foreach aescans_a $::argv {
+    set aescans_ai 0
+    while {$aescans_ai < [llength $::argv]} {
+        set aescans_a [lindex $::argv $aescans_ai]
         switch -exact -- $aescans_a {
             -c - --console { set aescans_console_req 1 }
             -g - --gui     { set aescans_gui_req 1 }
+            -t - --test-port { incr aescans_ai }   ;# value already applied by the early scan
             default        { lappend aescans_argv_rest $aescans_a }
         }
+        incr aescans_ai
     }
+}
+if {$aescans_port_arg_err ne ""} {
+    puts "ERROR: $aescans_port_arg_err"
+    exit 2
 }
 if {$aescans_console_req && $aescans_gui_req} {
     puts "ERROR: -c/--console and -g/--gui are mutually exclusive"

@@ -3,10 +3,12 @@
 # aescans_console.sh - run AESCANS headless in the Sifos PVA TCL shell
 # ------------------------------------------------------------------------------------------------
 # usage:
-#   aescans_console.sh board -n <serial> [-a <assembly>] [-j <netport>] [-p <path>] [-d]
-#   aescans_console.sh cable -n <serial> [-a <cable#>]                  [-p <path>] [-d]
+#   aescans_console.sh board -n <serial> [-a <assembly>] [-j <netport>] [-p <path>] [-t <1|2>] [-d]
+#   aescans_console.sh cable -n <serial> [-a <cable#>]                  [-p <path>] [-t <1|2>] [-d]
 #   aescans_console.sh -v | --version | -h | -? | --help
 #   aescans_console.sh -g | --gui        launch the Tk GUI (DEMO mode when no instrument)
+#   -t | --test-port <1|2>               Sifos test port to use (default 1; also settable with the
+#                                        AESCANS_TEST_PORT_NUM environment variable)
 #
 # output is quiet (result lines only) unless -d/--debug is given
 #
@@ -50,6 +52,11 @@ done
 # ---- build the Tcl argv list : -c forces console mode, default -p injected if not given ----
 if [ $GUI -eq 1 ]; then
     ARGV_TCL="-g"
+    prev=""
+    for a in "$@"; do                                       # carry -t <port> into the GUI launch
+        case "$prev" in -t|--test-port) ARGV_TCL="$ARGV_TCL {-t} {$a}" ;; esac
+        prev="$a"
+    done
 else
     ARGV_TCL="-c"
     HAVE_P=0
