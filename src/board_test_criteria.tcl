@@ -30,6 +30,10 @@ set AESCANS_BOARD_CRITERIA {
         near_min_margin_db  5
         near_min_freq_mhz   85
         dip_recovery_db     0.5
+        dip_fit_margin_db   0.5
+        dip_chord_sag_db    0.4
+        dip_sustained_db    0.3
+        dip_sustained_pts   5
     }
     rx_power {
         pairs               {2 3}

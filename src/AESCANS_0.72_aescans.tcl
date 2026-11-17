@@ -2523,6 +2523,60 @@ proc aescans_bt_psd { w } {
                 break
             }
         }
+        # low-Q notch gates (active only when the criteria file defines the keys) : a broad,
+        # shallow notch merges into the roll-off and never recovers by dip_recovery_db, so the
+        # drop/recover test above misses it (Nov 13 2026, A2107LARM j50 pair 2 : 1.3 dB in,
+        # 0.4 dB out, PASS with a live EtherCAT fault on the board).
+        #  1) chord sag (dip_chord_sag_db) : excess loss below the straight line from the first
+        #     to the last sweep point, at any frequency <= near_min_freq_mhz. A healthy roll-off
+        #     accelerates with frequency and sits ON or ABOVE that chord; a notch of any Q sits
+        #     below it. The chord is anchored on the band edges, so a notch cannot drag it the
+        #     way a wide notch drags the least-squares fit used above.
+        #  2) sustained recovery (dip_sustained_db / dip_sustained_pts) : after the curve minimum
+        #     (when it lies <= near_min_freq_mhz) the curve stays at least dip_sustained_db above
+        #     the minimum for dip_sustained_pts consecutive points. Measurement ripple is one
+        #     point wide; the far side of a notch is many.
+        if {[dict exists $c dip_chord_sag_db] && $npts >= 3} {
+            set sagthr [dict get $c dip_chord_sag_db]
+            set f0 [lindex $freqs 0] ; set a0 [lindex $amps 0]
+            set f1 [lindex $freqs end] ; set a1 [lindex $amps end]
+            set worst 0.0 ; set worst_f $f0
+            if {$f1 != $f0} {
+                for {set i 1} {$i < ($npts - 1)} {incr i} {
+                    set fi [lindex $freqs $i]
+                    if {$fi > $nfreq} { break }
+                    set chord [expr {$a0 + ($a1 - $a0) * ($fi - $f0) / ($f1 - $f0)}]
+                    set sag [expr {[lindex $amps $i] - $chord}]
+                    if {$sag < $worst} { set worst $sag ; set worst_f $fi }
+                }
+            }
+            puts_log [format "INFO: PSD pair %s chord sag : %.2f dB @ %.0f MHz (limit -%.2f dB)" $p $worst $worst_f $sagthr]
+            if {$worst < -$sagthr} {
+                lappend fails [list "PSD pair $p chord sag" [format "%.2f dB below chord @ %.0f MHz" [expr {-$worst}] $worst_f] "no more than $sagthr dB below the first-to-last point line at <= $nfreq MHz"]
+            }
+        }
+        if {[dict exists $c dip_sustained_db] && $fmin <= $nfreq} {
+            set susthr [dict get $c dip_sustained_db]
+            set suspts 5
+            if {[dict exists $c dip_sustained_pts]} { set suspts [dict get $c dip_sustained_pts] }
+            set imin 0
+            for {set i 0} {$i < $npts} {incr i} {
+                if {[lindex $amps $i] == $vmin} { set imin $i ; break }
+            }
+            set run 0 ; set best 0
+            for {set i [expr {$imin + 1}]} {$i < $npts} {incr i} {
+                if {([lindex $amps $i] - $vmin) >= ($susthr - 0.005)} {   ;# 0.1 dB data: -0.9 - -1.2 = 0.29999 in binary
+                    incr run
+                    if {$run > $best} { set best $run }
+                } else {
+                    set run 0
+                }
+            }
+            puts_log [format "INFO: PSD pair %s sustained recovery : %d consecutive points >= %.2f dB above the %.1f dB minimum (limit %d)" $p $best $susthr $vmin $suspts]
+            if {$best >= $suspts} {
+                lappend fails [list "PSD pair $p recovery after minimum" [format "%.1f dB @ %.0f MHz, then >= %.2f dB higher for %d points" $vmin $fmin $susthr $best] "a minimum at <= $nfreq MHz must not recover (low-Q notch)"]
+            }
+        }
         # position-of-minimum rules apply only when the curve has a real drop : when the
         # total swing is within the margin the curve is flat and the min location is noise
         if {($vmax - $vmin) > $margin} {
@@ -3289,6 +3343,60 @@ proc aescans_ct_psd { w } {
             if {$depth > $dipthr} {
                 lappend fails [list "PSD pair $p dip" [format "%.1f dB @ %.0f MHz (depth %.1f dB)" $ai $fi $depth] "no dip > $dipthr dB and > $fitmargin dB below fit at <= $nfreq MHz"]
                 break
+            }
+        }
+        # low-Q notch gates (active only when the criteria file defines the keys) : a broad,
+        # shallow notch merges into the roll-off and never recovers by dip_recovery_db, so the
+        # drop/recover test above misses it (Nov 13 2026, A2107LARM j50 pair 2 : 1.3 dB in,
+        # 0.4 dB out, PASS with a live EtherCAT fault on the board).
+        #  1) chord sag (dip_chord_sag_db) : excess loss below the straight line from the first
+        #     to the last sweep point, at any frequency <= near_min_freq_mhz. A healthy roll-off
+        #     accelerates with frequency and sits ON or ABOVE that chord; a notch of any Q sits
+        #     below it. The chord is anchored on the band edges, so a notch cannot drag it the
+        #     way a wide notch drags the least-squares fit used above.
+        #  2) sustained recovery (dip_sustained_db / dip_sustained_pts) : after the curve minimum
+        #     (when it lies <= near_min_freq_mhz) the curve stays at least dip_sustained_db above
+        #     the minimum for dip_sustained_pts consecutive points. Measurement ripple is one
+        #     point wide; the far side of a notch is many.
+        if {[dict exists $c dip_chord_sag_db] && $npts >= 3} {
+            set sagthr [dict get $c dip_chord_sag_db]
+            set f0 [lindex $freqs 0] ; set a0 [lindex $amps 0]
+            set f1 [lindex $freqs end] ; set a1 [lindex $amps end]
+            set worst 0.0 ; set worst_f $f0
+            if {$f1 != $f0} {
+                for {set i 1} {$i < ($npts - 1)} {incr i} {
+                    set fi [lindex $freqs $i]
+                    if {$fi > $nfreq} { break }
+                    set chord [expr {$a0 + ($a1 - $a0) * ($fi - $f0) / ($f1 - $f0)}]
+                    set sag [expr {[lindex $amps $i] - $chord}]
+                    if {$sag < $worst} { set worst $sag ; set worst_f $fi }
+                }
+            }
+            puts_log [format "INFO: PSD pair %s chord sag : %.2f dB @ %.0f MHz (limit -%.2f dB)" $p $worst $worst_f $sagthr]
+            if {$worst < -$sagthr} {
+                lappend fails [list "PSD pair $p chord sag" [format "%.2f dB below chord @ %.0f MHz" [expr {-$worst}] $worst_f] "no more than $sagthr dB below the first-to-last point line at <= $nfreq MHz"]
+            }
+        }
+        if {[dict exists $c dip_sustained_db] && $fmin <= $nfreq} {
+            set susthr [dict get $c dip_sustained_db]
+            set suspts 5
+            if {[dict exists $c dip_sustained_pts]} { set suspts [dict get $c dip_sustained_pts] }
+            set imin 0
+            for {set i 0} {$i < $npts} {incr i} {
+                if {[lindex $amps $i] == $vmin} { set imin $i ; break }
+            }
+            set run 0 ; set best 0
+            for {set i [expr {$imin + 1}]} {$i < $npts} {incr i} {
+                if {([lindex $amps $i] - $vmin) >= ($susthr - 0.005)} {   ;# 0.1 dB data: -0.9 - -1.2 = 0.29999 in binary
+                    incr run
+                    if {$run > $best} { set best $run }
+                } else {
+                    set run 0
+                }
+            }
+            puts_log [format "INFO: PSD pair %s sustained recovery : %d consecutive points >= %.2f dB above the %.1f dB minimum (limit %d)" $p $best $susthr $vmin $suspts]
+            if {$best >= $suspts} {
+                lappend fails [list "PSD pair $p recovery after minimum" [format "%.1f dB @ %.0f MHz, then >= %.2f dB higher for %d points" $vmin $fmin $susthr $best] "a minimum at <= $nfreq MHz must not recover (low-Q notch)"]
             }
         }
         # position-of-minimum rules apply only when the curve has a real drop : when the
